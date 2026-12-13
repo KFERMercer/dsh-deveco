@@ -43,7 +43,7 @@ describe('normalizeMaxTokens', () => {
     expect('max_completion_tokens' in result.body).toBe(false)
   })
 
-  it('clamps to the channel output cap', () => {
+  it('clamps to the default ceiling when no per-model cap is given', () => {
     const result = normalizeMaxTokens({ max_tokens: 131_072 }, 'GLM-5.3')
     expect(result.body.max_tokens).toBe(DEVECO_OUTPUT_CEILING)
     expect(result.changed).toBe(true)
@@ -54,6 +54,22 @@ describe('normalizeMaxTokens', () => {
     const result = normalizeMaxTokens({ max_tokens: 999_999 }, 'deepseek-v4.1-flash-1017')
     expect(result.body.max_tokens).toBe(DEVECO_OUTPUT_CEILING)
     expect(result.changed).toBe(true)
+  })
+
+  it('clamps to the per-model declared cap, above and below the default', () => {
+    // DeepSeek 声明 131072：只钳到它自己的上限，不再套默认 32K 把长输出截断。
+    const deepseek = normalizeMaxTokens({ max_tokens: 200_000 }, 'DeepSeek-V4.1-Flash-1017', 131_072)
+    expect(deepseek.body.max_tokens).toBe(131_072)
+    expect(deepseek.changed).toBe(true)
+    // 声明比默认还小时按声明钳（视觉兜底这类小上限模型）。
+    const small = normalizeMaxTokens({ max_tokens: 32_000 }, 'Qwen3_5_397B_A17B_w8a8_single', 8_192)
+    expect(small.body.max_tokens).toBe(8_192)
+    expect(small.changed).toBe(true)
+  })
+
+  it('leaves a value within the per-model declared cap alone', () => {
+    const body = { max_tokens: 100_000 }
+    expect(normalizeMaxTokens(body, 'DeepSeek-V4.1-Flash-1017', 131_072).changed).toBe(false)
   })
 
   it('leaves an in-range value alone', () => {
@@ -262,6 +278,14 @@ describe('normalizeChatBody', () => {
     expect(result.body.tool_choice).toBe('required')
     expect(result.body.chat_template_kwargs).toEqual({ enable_thinking: true })
     expect(result.notes).toContain('developer-role->system')
+  })
+
+  it('clamps max_tokens to the context outputCap when the catalog declares one', () => {
+    const result = normalizeChatBody(
+      { model: 'DeepSeek-V4.1-Flash-1017', max_tokens: 999_999 },
+      { model: 'DeepSeek-V4.1-Flash-1017', outputCap: 131_072 },
+    )
+    expect(result.body.max_tokens).toBe(131_072)
   })
 
   it('does not request thinking for a non-reasoning model', () => {

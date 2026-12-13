@@ -133,26 +133,49 @@ export const DEVECO_CATALOG_VARIANTS: readonly string[] = [
 ]
 
 /**
- * 渠道级输出上限。
+ * 没有声明 output 时的默认输出上限。
  *
  * 这是**输出**（max_tokens）的上限，和上下文窗口无关 —— 1M 上下文的模型也照样只能
- * 一次输出这么多。上游没有单独声明时按这个统一上限处理。
+ * 一次输出这么多。各模型声明的上限不同（GLM-5.3 是 32K，DeepSeek-V4.1-Flash-1017
+ * 是 131072），声明值优先（见 `modelOutputCap`）；只有上游没给 output 时才落到这里。
  *
- * 为什么要有一个统一上限：pi-ai 在请求没带 `max_tokens` 时，直接拿模型描述里的
+ * 为什么需要默认值：pi-ai 在请求没带 `max_tokens` 时，直接拿模型描述里的
  * `maxTokens` 当上限（见 `openai-completions.js` 的 `ceiling`）。如果这里给了一个
  * 保守的小值（以前是 8192），长回答会在 8K 处被截断，而推理内容与正文**共享**这个
- * 额度 —— 表现就是「推理到一半提示输出 token 上限」。
+ * 额度 —— 表现就是「推理到一半提示输出 token 上限」。反过来给声明了 131K 的模型
+ * 套一个统一的 32K，同样会在 32K 处截断 —— 所以上限必须按模型声明取，不能一刀切。
  */
 export const DEVECO_OUTPUT_CEILING = 32_000
 
 /**
- * 当前生效的输出上限。
- *
- * 可用 `DEVECO_MAX_OUTPUT_TOKENS` 覆盖：上游若是放宽了单次输出，不必改代码。
- * 注意这个值只能**调低/对齐**渠道；设得比渠道实际允许的更大，上游会直接 400。
+ * 只在用户**显式设置** `DEVECO_MAX_OUTPUT_TOKENS` 时返回该值；未设置、非法或非正数
+ * 都视为未设置。显式值是运维的强制上限：只能把有效上限调低，不能突破模型声明值
+ * （设得比渠道实际允许的更大，上游会直接 400）。
  */
+export function outputCeilingOverride(): number | undefined {
+  const raw = process.env.DEVECO_MAX_OUTPUT_TOKENS
+  if (raw === undefined || raw.trim() === '') return undefined
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
+/**
+ * 某条模型实际生效的输出上限：模型声明值（`declared`，来自目录的 output）优先，
+ * 没有声明时用 `DEVECO_OUTPUT_CEILING`；用户显式设置 `DEVECO_MAX_OUTPUT_TOKENS`
+ * 时再与上面取小（强制调低的逃生口）。
+ */
+export function modelOutputCap(declared?: number): number {
+  const declaredCap = declared !== undefined && Number.isFinite(declared) && declared > 0
+    ? Math.floor(declared)
+    : undefined
+  const base = declaredCap ?? DEVECO_OUTPUT_CEILING
+  const override = outputCeilingOverride()
+  return override === undefined ? base : Math.min(base, override)
+}
+
+/** 没有声明 output 的模型生效的输出上限（`modelOutputCap(undefined)`）。 */
 export function outputCeiling(): number {
-  return envNumber('DEVECO_MAX_OUTPUT_TOKENS', DEVECO_OUTPUT_CEILING)
+  return modelOutputCap(undefined)
 }
 
 /**

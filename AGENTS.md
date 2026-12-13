@@ -54,7 +54,7 @@ src/client/*                  浏览器侧卡片和侧边栏页
 - 所有路由先过回环检查：`hostIsLoopback` 和 `originIsLoopback`。写操作还要检查 `content-type: application/json`。
 - 状态文档里只放账号名、时间戳和状态。令牌不进浏览器。
 - 新增 CSS 类名后，先跑 `pnpm build` 生成 `.module.css.d.ts`，再跑 typecheck。
-- `maxTokens` 是单次输出上限，不是上下文窗口。请求没带 `max_tokens` 时，pi-ai 直接拿它当上限。推理和正文共用这个额度，给小了会在推理中途截断。上游没给 `output` 时用 `DEVECO_OUTPUT_CEILING`（32K）。
+- `maxTokens` 是单次输出上限，不是上下文窗口。请求没带 `max_tokens` 时，pi-ai 直接拿它当上限。推理和正文共用这个额度，给小了会在推理中途截断。上限按模型声明取（`modelOutputCap`：目录声明优先，没声明才用 `DEVECO_OUTPUT_CEILING` 32K），不要给所有模型套同一个上限；`DEVECO_MAX_OUTPUT_TOKENS` 显式设置时只能调低。
 - 思考档位全模型统一：`FIXED_THINKING_LEVELS`（low、medium、high、max），默认 high，`offLevel` 为 `none`，定义在 `catalog.ts`。`none` 不能被 `snapEffort` 吸成 `low`。`normalizeReasoningEffort` 对 off 和 none 单独处理。
 - 签到是每日体检。上游没有领积分的接口，见 `docs/PROTOCOL.md` 第 6 节。
 - 额度走上游查询。优先查 credit 余额（`codeGenie/credit/query`）。未部署或未启用时，查 `queryUsageQuota` 窗口。回退顺序见 `docs/PROTOCOL.md` 第 6 节，不得调换。两个接口都拿不到数字时只显示本地用量，不显示编造的剩余额度。

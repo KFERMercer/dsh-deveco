@@ -4,7 +4,8 @@
  * 上游不是「标准 OpenAI」，有六条会直接 400/403 的硬规则（`docs/PROTOCOL.md` 第 5 节）：
  *
  * 1. `developer` 角色不在枚举里 → 改成 `system`；
- * 2. `max_completion_tokens` 被忽略 → 映射成 `max_tokens`，并按渠道上限（32K）钳住；
+ * 2. `max_completion_tokens` 被忽略 → 映射成 `max_tokens`，并按该模型的渠道上限钳住
+ *    （目录声明优先，如 DeepSeek 131K；无声明才用默认 32K，见 `modelOutputCap`）；
  * 3. `tool_choice` 只收 `"auto" | "none" | "required"`，对象形式整个请求 400
  *    → 指定某个工具要用 `"required"` + 收窄 `tools` 模拟；
  * 4. `reasoning_effort` 只能发上游声明过的档位，未知值直接丢；
@@ -39,6 +40,11 @@ export interface NormalizeContext {
   reasoning?: boolean
   /** 纯文本模型（收到图片要改路由）。 */
   textOnly?: boolean
+  /**
+   * 这条模型生效的输出上限（已按目录声明与环境变量覆盖算好，见 `modelOutputCap`）。
+   * 缺省 = 按 `outputCeiling()` 钳（无声明模型的默认上限）。
+   */
+  outputCap?: number
   /** 视觉模型 id（默认取目录里第一个支持图片的模型）。 */
   visionModel?: string
 }
@@ -77,19 +83,24 @@ export function normalizeDeveloperRole(body: Record<string, unknown>): Normalize
 /**
  * `max_completion_tokens` → `max_tokens`，并按渠道声明的**输出**上限钳住。
  *
- * 注意这是输出上限（max_tokens），不是上下文窗口。渠道对 GLM 声明 32K；没有单独声明的
- * 模型统一按 `outputCeiling()` 处理。不钳会 400，钳得太小会在中途截断长回答与推理。
+ * 注意这是输出上限（max_tokens），不是上下文窗口。`cap` 应由调用方按模型算好
+ * （目录声明优先，如 DeepSeek 131K；见 `modelOutputCap`）；不传时按
+ * `outputCeiling()`（无声明默认上限）钳。不钳会 400，钳得太小会在中途截断长回答与推理。
  */
-export function normalizeMaxTokens(body: Record<string, unknown>, model: string): NormalizedBody {
+export function normalizeMaxTokens(
+  body: Record<string, unknown>,
+  model: string,
+  cap?: number,
+): NormalizedBody {
   const next = { ...body }
   let changed = false
   const completion = next.max_completion_tokens
   delete next.max_completion_tokens
   if (completion !== undefined) changed = true
   if (typeof completion === 'number' && next.max_tokens === undefined) next.max_tokens = completion
-  const cap = outputCeiling()
-  if (typeof next.max_tokens === 'number' && next.max_tokens > cap) {
-    next.max_tokens = cap
+  const effectiveCap = cap !== undefined && Number.isFinite(cap) && cap > 0 ? cap : outputCeiling()
+  if (typeof next.max_tokens === 'number' && next.max_tokens > effectiveCap) {
+    next.max_tokens = effectiveCap
     changed = true
   }
   return changed
@@ -382,7 +393,7 @@ export function normalizeChatBody(
   const steps: ((input: Record<string, unknown>) => NormalizedBody)[] = [
     input => cleanAssistantThink(input),
     input => normalizeDeveloperRole(input),
-    input => normalizeMaxTokens(input, String(input.model ?? ctx.model)),
+    input => normalizeMaxTokens(input, String(input.model ?? ctx.model), ctx.outputCap),
     input => normalizeReasoningEffort(input, ctx),
     input => ctx.reasoning === true ? requestThinking(input) : { body: input, changed: false, notes: [] },
     input => routeVision(input, ctx, String(input.model ?? ctx.model)),

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createDevecoShim } from '../src/shim.ts'
+import { contextForModel, createDevecoShim } from '../src/shim.ts'
 import { DevecoAccountStore, type DevecoCredential } from '../src/auth.ts'
 import { DevecoAccountPool } from '../src/account-pool.ts'
 import { DevecoCatalog } from '../src/catalog.ts'
@@ -440,5 +440,32 @@ describe('shim 401 handling', () => {
     } finally {
       await harness.close()
     }
+  })
+})
+
+describe('contextForModel outputCap', () => {
+  function catalogWithDeepSeek(): DevecoCatalog {
+    const catalog = new DevecoCatalog()
+    catalog.set([{
+      id: 'DeepSeek-V4.1-Flash-1017',
+      wireId: 'DeepSeek-V4.1-Flash-1017',
+      name: 'DeepSeek-V4.1-Flash-1017',
+      contextWindow: 1_048_576,
+      contextWindowKnown: true,
+      maxTokens: 131_072,
+      supportsImages: true,
+      reasoning: true,
+    }])
+    return catalog
+  }
+
+  it('uses the catalog declared output as the clamp cap', () => {
+    const { ctx } = contextForModel(catalogWithDeepSeek(), 'DeepSeek-V4.1-Flash-1017')
+    expect(ctx.outputCap).toBe(131_072)
+  })
+
+  it('falls back to the default ceiling for an unknown model', () => {
+    const { ctx } = contextForModel(catalogWithDeepSeek(), 'no-such-model')
+    expect(ctx.outputCap).toBe(32_000)
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addDefaultEffort, piModelFor, stripDefaultEffort, thinkingFields } from '../src/adapter.ts'
-import { DEVECO_OUTPUT_CEILING } from '../src/config.ts'
+import { DEVECO_OUTPUT_CEILING, modelOutputCap } from '../src/config.ts'
 import type { DevecoModelInfo } from '../src/catalog.ts'
 
 /**
@@ -32,9 +32,38 @@ describe('piModelFor', () => {
     expect(model.maxTokens).toBe(32_000)
   })
 
-  it('never advertises more than the channel ceiling', () => {
+  it('keeps a declared output cap above the default ceiling (per-model cap)', () => {
+    // DeepSeek 声明 131072：统一钳到 32K 会让长推理/长回答在半路被截断。
     const model = piModelFor(info({ maxTokens: 131_072 }), 'http://127.0.0.1:1/v1')
-    expect(model.maxTokens).toBe(DEVECO_OUTPUT_CEILING)
+    expect(model.maxTokens).toBe(131_072)
+  })
+
+  it('lets an explicit env cap only lower the per-model cap, never raise it', () => {
+    const previous = process.env.DEVECO_MAX_OUTPUT_TOKENS
+    process.env.DEVECO_MAX_OUTPUT_TOKENS = '16000'
+    try {
+      expect(piModelFor(info({ maxTokens: 131_072 }), 'http://x/v1').maxTokens).toBe(16_000)
+      expect(piModelFor(info({ maxTokens: 8_000 }), 'http://x/v1').maxTokens).toBe(8_000)
+      expect(piModelFor(info({ maxTokens: 0 }), 'http://x/v1').maxTokens).toBe(16_000)
+      expect(modelOutputCap(131_072)).toBe(16_000)
+    } finally {
+      if (previous === undefined) delete process.env.DEVECO_MAX_OUTPUT_TOKENS
+      else process.env.DEVECO_MAX_OUTPUT_TOKENS = previous
+    }
+  })
+
+  it('treats a zero or invalid env cap as unset', () => {
+    const previous = process.env.DEVECO_MAX_OUTPUT_TOKENS
+    try {
+      process.env.DEVECO_MAX_OUTPUT_TOKENS = '0'
+      expect(modelOutputCap(131_072)).toBe(131_072)
+      expect(modelOutputCap(undefined)).toBe(DEVECO_OUTPUT_CEILING)
+      process.env.DEVECO_MAX_OUTPUT_TOKENS = 'abc'
+      expect(modelOutputCap(undefined)).toBe(DEVECO_OUTPUT_CEILING)
+    } finally {
+      if (previous === undefined) delete process.env.DEVECO_MAX_OUTPUT_TOKENS
+      else process.env.DEVECO_MAX_OUTPUT_TOKENS = previous
+    }
   })
 
   it('keeps the context window independent of the output cap', () => {

@@ -218,8 +218,35 @@ export interface UpstreamError {
   needsLogin: boolean
 }
 
-/** 提示：渠道声明的上下文上限（用户看到的必须是渠道事实，不是官方规格）。 */
-export const CONTEXT_LIMIT_HINT = 'DevEco serves GLM-5.1-DevEco / GLM-5.3-DevEco with a 170,000-token context and a 32,000-token output cap.'
+/** 一次请求的模型上限事实（给上下文超限提示用，数值只能来自目录声明）。 */
+export interface ModelContextLimit {
+  /** 对外 id，如 `GLM-5.3-DevEco`。 */
+  id: string
+  /** 上游声明的上下文窗口；未知就不写数字，不猜。 */
+  contextWindow?: number
+  /** 生效的输出上限（`modelOutputCap` 算好的值）；未知就不写。 */
+  outputCap?: number
+}
+
+/**
+ * 上下文超限提示：按被请求模型说它自己的渠道上限。
+ *
+ * 数值必须来自目录声明（用户界面看到的是渠道事实，不是公版规格）；拿不到声明
+ * 时只说「超过渠道上限」，不编数字。
+ */
+export function contextLimitHint(limit?: ModelContextLimit): string {
+  if (limit?.contextWindow !== undefined && Number.isFinite(limit.contextWindow) && limit.contextWindow > 0) {
+    const context = Math.floor(limit.contextWindow).toLocaleString('en-US')
+    const output = limit.outputCap !== undefined && Number.isFinite(limit.outputCap) && limit.outputCap > 0
+      ? ` and a ${Math.floor(limit.outputCap).toLocaleString('en-US')}-token output cap`
+      : ''
+    return `DevEco rejected the prompt as too long. This channel allows ${context} context tokens `
+      + `for ${limit.id}${output}; reduce the prompt and retry.`
+  }
+  const label = limit?.id ?? 'this model'
+  return `DevEco rejected the prompt as too long. The prompt exceeds the channel's context limit `
+    + `for ${label}; reduce the prompt and retry.`
+}
 
 /** 从错误响应体文本里抠出可读的错误消息（纯函数）。 */
 export function errorMessageFromText(text: string, status: number): string {
@@ -264,8 +291,16 @@ export async function readErrorText(response: Response): Promise<string> {
   }
 }
 
-/** 归类一次上游失败。`errorType` 有值时 credit 类错误优先于状态码归类（type 决定重试语义）。 */
-export function classifyUpstreamError(status: number, message: string, errorType?: string): UpstreamError {
+/**
+ * 归类一次上游失败。`errorType` 有值时 credit 类错误优先于状态码归类（type 决定重试语义）；
+ * `modelLimit` 给上下文超限提示提供这条模型自己的渠道上限（见 `contextLimitHint`）。
+ */
+export function classifyUpstreamError(
+  status: number,
+  message: string,
+  errorType?: string,
+  modelLimit?: ModelContextLimit,
+): UpstreamError {
   const credit = creditErrorPreset(errorType)
   if (credit !== undefined) {
     const text = message === '' ? credit.message : message
@@ -295,7 +330,7 @@ export function classifyUpstreamError(status: number, message: string, errorType
     return { kind: 'rate-limit', status, message, retryable: true, needsLogin: false }
   }
   if (status === 413 || (status === 400 && looksLikeLengthError(text))) {
-    return { kind: 'context', status, message: `${message}\n${CONTEXT_LIMIT_HINT}`, retryable: false, needsLogin: false }
+    return { kind: 'context', status, message: `${message}\n${contextLimitHint(modelLimit)}`, retryable: false, needsLogin: false }
   }
   if (status === 400 && (text.includes('model') || text.includes('param'))) {
     return { kind: 'model', status, message, retryable: false, needsLogin: false }

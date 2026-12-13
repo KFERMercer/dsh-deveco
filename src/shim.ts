@@ -24,6 +24,7 @@ import {
   DEVECO_CREDIT_BENEFITS_URL,
   envNumber,
   exposedModelId,
+  modelOutputCap,
   upstreamModelId,
 } from './config.ts'
 import type { DevecoAccountStore } from './auth.ts'
@@ -47,6 +48,7 @@ import {
   streamAuthError,
   usageFromSseLine,
   type ChatUsage,
+  type ModelContextLimit,
   type UpstreamError,
 } from './upstream.ts'
 import { hostIsLoopback } from './loopback.ts'
@@ -219,6 +221,8 @@ export function contextForModel(
     || catalog.current().find(model => model.supportsImages)?.wireId
   const ctx: NormalizeContext = {
     model: wireId,
+    // 按这条模型的声明上限钳 max_tokens（如 DeepSeek 131K）；目录没给声明才用默认上限。
+    outputCap: modelOutputCap(info !== undefined && info.maxTokens > 0 ? info.maxTokens : undefined),
     ...info?.thinking === undefined ? {} : { levels: info.thinking.levels },
     ...info?.thinking?.offLevel === undefined ? {} : { offLevel: info.thinking.offLevel },
     ...info?.reasoning === true ? { reasoning: true } : {},
@@ -226,6 +230,16 @@ export function contextForModel(
     ...visionModel === undefined ? {} : { visionModel },
   }
   return info === undefined ? { ctx } : { info, ctx }
+}
+
+/** 从目录项取这条模型自己的上限事实（给上下文超限提示用）；未知模型返回 undefined。 */
+function modelContextLimit(info: DevecoModelInfo | undefined): ModelContextLimit | undefined {
+  if (info === undefined) return undefined
+  return {
+    id: info.id,
+    ...info.contextWindowKnown === true && info.contextWindow > 0 ? { contextWindow: info.contextWindow } : {},
+    ...info.maxTokens > 0 ? { outputCap: modelOutputCap(info.maxTokens) } : {},
+  }
 }
 
 function headerValue(
@@ -303,9 +317,11 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
       identity: ReturnType<typeof identityFromHeaders>
       accessToken: string
       started: number
+      /** 这条模型的渠道上限事实（流式首帧错误要报本模型的上限）；未知模型缺省。 */
+      modelLimit?: ModelContextLimit
     },
   ): Promise<void> => {
-    const { response, stream, accountId, wireModel, identity, accessToken, started } = params
+    const { response, stream, accountId, wireModel, identity, accessToken, started, modelLimit } = params
     let usageRecord: ChatUsage = {}
     try {
       if (!stream) {
@@ -368,7 +384,7 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
             const early = firstFrameErrorInfo(peeked)
             if (early !== undefined) {
               await reader.cancel().catch(() => {})
-              const classified = classifyUpstreamError(400, early.message, early.type)
+              const classified = classifyUpstreamError(400, early.message, early.type, modelLimit)
               stats.lastError = `early: ${early.message}`
               openAiError(res, 502, classified.message, classified.kind)
               return
@@ -501,6 +517,8 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
         }
         try {
           const wireModel = typeof prepared.model === 'string' ? upstreamModelId(prepared.model) : ''
+          // 上限提示按实际发出去的模型说（视觉改路由后是回退模型，不是原请求模型）。
+          const modelLimit = modelContextLimit(catalog.find(wireModel))
           const identity = identityFromHeaders(req.headers as Record<string, string | string[] | undefined>, prepared)
           const project = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-deveco-project')
           const parent = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-deveco-parent-session')
@@ -628,6 +646,7 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
               identity,
               accessToken: resolved.accessToken,
               started,
+              ...modelLimit === undefined ? {} : { modelLimit },
             })
             return
           }
@@ -636,7 +655,7 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
           const message = errorMessageFromText(rawError, response.status)
           const errorType = errorTypeFromText(rawError)
           const detail = errorType === undefined ? message : `${errorType}: ${message}`
-          const classified = classifyUpstreamError(response.status, message, errorType)
+          const classified = classifyUpstreamError(response.status, message, errorType, modelLimit)
           usage.record({ account: accountId, model: wireModel, ok: false, ms: Date.now() - started })
           stats.lastStatus = response.status
           stats.lastError = `${classified.kind}: ${detail}`

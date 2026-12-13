@@ -3,6 +3,7 @@ import {
   buildChatHeaders,
   chatUrl,
   classifyUpstreamError,
+  contextLimitHint,
   conversationKey,
   errorTypeFromText,
   exitSessionQueue,
@@ -138,11 +139,39 @@ describe('classifyUpstreamError', () => {
     expect(classifyUpstreamError(503, 'busy').retryable).toBe(true)
   })
 
-  it('adds the channel limit hint to a length error', () => {
-    const error = classifyUpstreamError(400, 'the prompt length 1044994 must less than the maximum input length 1044480')
+  it('adds the requested model channel limit hint to a length error', () => {
+    const error = classifyUpstreamError(
+      400,
+      'the prompt length 1044994 must less than the maximum input length 1044480',
+      undefined,
+      { id: 'GLM-5.3-DevEco', contextWindow: 170_000, outputCap: 32_000 },
+    )
     expect(error.kind).toBe('context')
     expect(error.message).toContain('170,000')
+    expect(error.message).toContain('GLM-5.3-DevEco')
+    expect(error.message).toContain('32,000')
     expect(error.retryable).toBe(false)
+  })
+
+  it('names a large-context model with its own limits, not the GLM numbers', () => {
+    const error = classifyUpstreamError(
+      413,
+      'request entity too large',
+      undefined,
+      { id: 'DeepSeek-V4.1-Flash-1017', contextWindow: 1_048_576, outputCap: 131_072 },
+    )
+    expect(error.message).toContain('1,048,576')
+    expect(error.message).toContain('131,072')
+    expect(error.message).not.toContain('170,000')
+  })
+
+  it('does not invent limit numbers when the model limit is unknown', () => {
+    const error = classifyUpstreamError(400, 'the prompt length 999 must less than the maximum input length 100')
+    expect(error.kind).toBe('context')
+    expect(error.message).toContain('reduce the prompt and retry')
+    expect(error.message).not.toContain('170,000')
+    expect(contextLimitHint({ id: 'some-model' })).toContain('some-model')
+    expect(contextLimitHint()).not.toMatch(/\d{3,}/)
   })
 
   it('classifies a 403 free-quota exhaustion as non-retryable quota, not overload', () => {

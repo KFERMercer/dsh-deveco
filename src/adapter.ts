@@ -16,7 +16,7 @@ import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { filterEnabledModels, type DevecoCatalog, type DevecoModelInfo } from './catalog.ts'
-import { outputCeiling } from './config.ts'
+import { modelOutputCap } from './config.ts'
 import type { DevecoShim } from './shim.ts'
 
 /** 这个 bundle 拥有的 provider 路由。与 `cordis.patch.yml` 保持一致。 */
@@ -153,8 +153,9 @@ export function piModelFor(info: DevecoModelInfo, baseUrl: string): Model<Api> {
   // `thinking_mode: on` 的 GLM-5.1）不该被 pi-ai 当成「什么档位都支持」，否则选择器会
   // 显示它根本不能用的档位。思考内容本身仍由 shim 按 `ctx.reasoning` 显式索要。
   const reasoning = thinking.reasoning
-  const ceiling = outputCeiling()
-  const declared = info.maxTokens > 0 ? info.maxTokens : ceiling
+  // 上限按模型声明取：目录给了 output 就用它（如 DeepSeek 131072），没给才用默认 32K；
+  // 用户设了 DEVECO_MAX_OUTPUT_TOKENS 时再取小。统一钳到 32K 会把大上限模型截断在半路。
+  const declared = info.maxTokens > 0 ? info.maxTokens : undefined
   return {
     id: info.id,
     name: info.name,
@@ -166,7 +167,7 @@ export function piModelFor(info: DevecoModelInfo, baseUrl: string): Model<Api> {
     ...thinking.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: thinking.thinkingLevelMap },
     cost: NO_COST,
     contextWindow: info.contextWindow > 0 ? info.contextWindow : 32_768,
-    maxTokens: Math.min(declared, ceiling),
+    maxTokens: modelOutputCap(declared),
   } as unknown as Model<Api>
 }
 

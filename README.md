@@ -106,7 +106,7 @@ DevEco 有额度查询接口。插件逐账号查询。优先查 credit 余额
 - `DEVECO_MAX_CONCURRENCY`、`DEVECO_MAX_QUEUE`、`DEVECO_QUEUE_COOLDOWN_MS`：并发与排队参数。
 - `UPSTREAM_IDLE_TIMEOUT_MS`：上游空闲超时。
 - `DEVECO_UPSTREAM_MIN_INTERVAL_MS`：聊天请求的最小间隔，单位毫秒。默认 `1000`，两次聊天至少隔 1 秒。设为 `0` 关闭。只管聊天请求，含失败重试。等名额时排队等，不拒绝请求。释放排队槽位不受影响，它要及时发出。模型目录、令牌续期、令牌校验和登录换令牌也不受影响。
-- `DEVECO_MAX_OUTPUT_TOKENS`：单次输出上限，默认 32,000。
+- `DEVECO_MAX_OUTPUT_TOKENS`：把单次输出上限强制调低。未设置时按各模型的渠道声明上限发送（无声明的模型默认 32,000）。设置后只能调低，不能超过模型声明值。
 - `DEVECO_REFRESH_SKEW_MINUTES`：令牌提前续期阈值，默认 10 分钟。
 - `DEVECO_QUOTA_RESET_HOUR`：本地账本的窗口重置小时，默认 `8`。只影响兜底窗口。上游窗口以接口返回的 `nextResetTime` 为准。
 - `DSH_HOME`：插件数据目录，默认 `~/.dsh`。
@@ -158,8 +158,8 @@ DevEco 有额度查询接口。插件逐账号查询。优先查 credit 余额
 - 登录链接打开后卡片一直等待：回调端口被占用。查看 `~/.dsh/.deveco-refresh.log`，其中会记录 `login failed (...)`。也可以使用“粘贴 jwtToken”。
 - 模型目录为空：上游没有返回模型，或还没登录。点“刷新模型”查看账号级错误。
 - 对话报 401 或提示“API 密钥无效”：先看卡片“体检”的 `recent-failures`。它会列出最近 5 次失败的时间、类型、状态码和消息。常见原因有网络抖动（`network`，插件会原地重试 2 次）、额度用尽（`403 UserRateLimit`）和令牌被拒（连续 5 次才判定需要重新登录）。
-- 对话报 `context`：请求超过渠道上限。插件会把输出上限钳到 32,000 tokens，上下文需要靠会话压缩。
-- 回答中途提示“已达到输出 token 上限”：这是单次输出上限（`max_tokens`），不是上下文窗口。推理内容和正文共享这个额度，长推理会在中途达到上限。插件按渠道上限 32,000 tokens 发送请求，可用 `DEVECO_MAX_OUTPUT_TOKENS` 覆盖，不能超过渠道上限。不够用时可以分段发送“继续”。体检的 `output-ceiling` 会显示最近一次请求的 `max_tokens`。
+- 对话报 `context`：请求超过渠道上限。插件会把输出上限钳到该模型的渠道声明值（如 GLM-5.3 为 32,000 tokens，DeepSeek-V4.1-Flash-1017 为 131,072 tokens），上下文需要靠会话压缩。报错提示会写明被请求模型的声明上限。
+- 回答中途提示“已达到输出 token 上限”：这是单次输出上限（`max_tokens`），不是上下文窗口。推理内容和正文共享这个额度，长推理会在中途达到上限。插件按该模型的渠道声明上限发送请求，可用 `DEVECO_MAX_OUTPUT_TOKENS` 调低，不能超过模型声明值。不够用时可以分段发送“继续”。体检的 `output-ceiling` 会显示最近一次请求的 `max_tokens`。
 - 模型选择器里没有 DevEco：卡片底部的“体检”会指出未通过的检查项。`provider` 为 false 时，通常是构建产物没更新（重新执行 `pnpm build`），或者 DSH 没重启。
 
 ## 原理
