@@ -187,6 +187,23 @@ export const DEFAULT_QUEUE_COOLDOWN_MS = 1_000
 /** 等上游开流时的空闲超时：沉默这么久才判死。不能用总时长超时。 */
 export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000
 
+/**
+ * 聊天请求的最小间隔，单位毫秒。
+ *
+ * 两次聊天请求的开始时刻至少隔这么久。只管聊天请求，含 401 和网络重试。
+ * 等名额时排队等，不拒绝请求。
+ * 释放排队槽位不节流，它要及时发出。模型目录、令牌续期、令牌校验和登录换令牌
+ * 也不节流。它们本身调用次数少。
+ *
+ * 用环境变量 `DEVECO_UPSTREAM_MIN_INTERVAL_MS` 覆盖，设为 `0` 关闭。
+ */
+export const DEFAULT_UPSTREAM_MIN_INTERVAL_MS = 1_000
+
+/** 当前生效的聊天请求最小间隔（毫秒）。 */
+export function upstreamMinIntervalMs(): number {
+  return envNumber('DEVECO_UPSTREAM_MIN_INTERVAL_MS', DEFAULT_UPSTREAM_MIN_INTERVAL_MS)
+}
+
 /** exitSessionQueue 的等待上限：放槽位失败不该把队列卡住。 */
 export const EXIT_QUEUE_GRACE_MS = 3_000
 export const EXIT_QUEUE_TIMEOUT_MS = 5_000

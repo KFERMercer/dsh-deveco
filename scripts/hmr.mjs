@@ -4,7 +4,7 @@
  *
  * 背景（读 DSH 自带文档与源码得到的事实）：
  *   - `@deepseek-ai/dsh-base` 的 patch 里，`hmr` 条目在带 profileContext 的 profile
- *     （desktop 就是）默认启用，但 `config.root: []` —— 只监听 profile 配置文件，
+ *     里默认启用，但 `config.root: []` —— 只监听 profile 配置文件，
  *     **不监听模块**，所以改插件代码必须重启 DSH。
  *   - `@deepseek-ai/dsh-hmr` 支持把关心的目录加进 `root`；条目配置来自 profile patch
  *     时是「整份 config 替换」而不是合并，所以 root 和 ignored 必须一起给全。
@@ -15,9 +15,11 @@
  *     `change`，不处理 add/unlink），所以 deploy 用的是原地同步。
  *
  * 用法：
- *   node scripts/hmr.mjs on      [profileDir]   # 打开本插件的模块监听（写入覆盖行）
- *   node scripts/hmr.mjs off     [profileDir]   # 关掉，回到 base 默认（只监听配置）
- *   node scripts/hmr.mjs status  [profileDir]   # 看当前状态
+ *   node scripts/hmr.mjs on      <profileDir>   # 打开本插件的模块监听（写入覆盖行）
+ *   node scripts/hmr.mjs off     <profileDir>   # 关掉，回到 base 默认（只监听配置）
+ *   node scripts/hmr.mjs status  <profileDir>   # 看当前状态
+ *
+ *   <profileDir> 必填。传正在运行的那个 DSH profile 的目录。
  *
  * ⚠️ 开启期间**不要**用插件管理器/npm 升级本插件：宿主为热重载监视着
  * `node_modules/dsh-deveco`，目录被占用后 pnpm 替换版本时会报
@@ -31,7 +33,7 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { defaultProfileDir } from './deploy.mjs'
+import { resolveProfileDir } from './deploy.mjs'
 
 /** 本插件在 profile 里的包名，也是要在 hmr 里监听的目录名。 */
 const PKG_NAME = 'dsh-deveco'
@@ -154,7 +156,7 @@ function writePatch(path, next, previous) {
  * @param {{profileDir?: string}} [options]
  */
 export function hmr(action, options = {}) {
-  const profileDir = options.profileDir ?? defaultProfileDir()
+  const profileDir = resolveProfileDir(options.profileDir)
   const patchPath = join(profileDir, 'cordis.patch.yml')
   const packageDir = join(profileDir, 'node_modules', PKG_NAME)
   const { text, strippedBom } = readPatch(patchPath)
@@ -196,7 +198,7 @@ export function hmr(action, options = {}) {
 /** CLI 入口。 */
 function main(argv) {
   const action = argv.find((arg) => !arg.startsWith('--')) ?? 'status'
-  const profileDir = argv.filter((arg) => !arg.startsWith('--'))[1] ?? defaultProfileDir()
+  const profileDir = argv.filter((arg) => !arg.startsWith('--'))[1]
   if (!['on', 'off', 'status'].includes(action)) {
     console.error(`未知动作: ${action}（可用 on / off / status）`)
     process.exitCode = 1
@@ -207,20 +209,20 @@ function main(argv) {
     if (action === 'status') {
       console.log(`profile:      ${result.profileDir}`)
       console.log(`patch:        ${result.patchPath}${result.strippedBom ? '（读到 BOM，已忽略）' : ''}`)
-      console.log(`插件已部署:   ${result.packageInstalled ? '是' : '否（先跑 pnpm run deploy）'}`)
+      console.log(`插件已部署:   ${result.packageInstalled ? '是' : `否（先部署：pnpm deploy -- ${result.profileDir}）`}`)
       if (result.override) {
         console.log('模块监听:     已启用（profile patch 里有 hmr 覆盖行）\n')
         console.log(result.override.replace(/^/gm, '  '))
       } else {
         console.log('模块监听:     未启用（hmr 走 base 默认：只监听 profile 配置）')
-        console.log(`              打开：node scripts/hmr.mjs on`)
+        console.log(`              打开：node scripts/hmr.mjs on ${result.profileDir}`)
       }
       return
     }
     if (action === 'on') {
       if (result.changed) {
         console.log(`✓ 已写入 hmr 覆盖行（备份：${result.backup}）`)
-        console.log('  首次启用可能需要重启一次 DSH；此后改代码只需 pnpm run dev。')
+        console.log(`  首次启用可能需要重启一次 DSH；此后改代码跑 pnpm run dev -- ${result.profileDir} 即可。`)
       } else {
         console.log('· 已经是启用状态，无需改动。')
       }

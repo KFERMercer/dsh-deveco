@@ -47,6 +47,7 @@ import {
   type UpstreamError,
 } from './upstream.ts'
 import { hostIsLoopback } from './loopback.ts'
+import { throttleUpstream } from './throttle.ts'
 
 /** 等一个本地槽位最多等多久。 */
 const SLOT_WAIT_MS = 5_000
@@ -531,8 +532,10 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
               ...project === undefined ? {} : { project },
               ...parent === undefined ? {} : { parentSession: parent },
             })
-            started = Date.now()
             try {
+              // 聊天请求一秒一次：等到下一个名额再发。
+              await throttleUpstream(controller.signal)
+              started = Date.now()
               response = await fetch(chatUrl(stream), {
                 method: 'POST',
                 headers: requestHeaders,

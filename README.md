@@ -42,10 +42,12 @@ pnpm build
 <summary>开发者：一条命令装进本机 profile</summary>
 
 ```bash
-pnpm build && pnpm deploy
+pnpm build && pnpm deploy -- <profileDir>
 ```
 
-`pnpm deploy` 把构建产物复制到 profile，依赖写成 `file:./vendor/dsh-deveco`：
+`<profileDir>` 传正在运行的那个 DSH profile 的目录。脚本不替你猜，参数不能省。
+
+`pnpm deploy` 把构建产物复制到你传入的 profile 目录。依赖写成 `file:./vendor/dsh-deveco`：
 
 ```
 <profile>/vendor/dsh-deveco/          产物副本（构建产物、清单和文档）
@@ -102,6 +104,7 @@ DevEco 没有额度查询接口。它只提供登录、`codeGenie/modelConfig`�
 - `DEVECO_TOOL_IMPROVEMENT=1`：上报开关。
 - `DEVECO_MAX_CONCURRENCY`、`DEVECO_MAX_QUEUE`、`DEVECO_QUEUE_COOLDOWN_MS`：并发与排队参数。
 - `UPSTREAM_IDLE_TIMEOUT_MS`：上游空闲超时。
+- `DEVECO_UPSTREAM_MIN_INTERVAL_MS`：聊天请求的最小间隔，单位毫秒。默认 `1000`，两次聊天至少隔 1 秒。设为 `0` 关闭。只管聊天请求，含失败重试。等名额时排队等，不拒绝请求。释放排队槽位不受影响，它要及时发出。模型目录、令牌续期、令牌校验和登录换令牌也不受影响。
 - `DEVECO_MAX_OUTPUT_TOKENS`：单次输出上限，默认 32,000。
 - `DEVECO_REFRESH_SKEW_MINUTES`：令牌提前续期阈值，默认 10 分钟。
 - `DEVECO_QUOTA_RESET_HOUR`：额度窗口重置小时。

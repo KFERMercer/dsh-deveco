@@ -9,7 +9,7 @@
 pnpm typecheck     # 宿主侧 tsc + 浏览器侧 tsc（两套 tsconfig，别只跑一个）
 pnpm test          # vitest，纯函数为主，不打真实上游
 pnpm build         # tsdown（宿主 ESM + 客户端 CJS），再 wrap-client 包成自注册 bundle
-pnpm deploy        # 把 lib/ 装进 profile 的 vendor/ 与 node_modules/（依赖记成 file:）
+pnpm deploy -- <profileDir>  # 把 lib/ 装进该 profile 的 vendor/ 与 node_modules/（依赖记成 file:），profileDir 必填
 node scripts/smoke-apply.mjs   # 离线跑一遍 apply()：路由 / provider 注册 / 门禁，不打上游
 ```
 
@@ -27,7 +27,7 @@ node scripts/smoke-apply.mjs   # 离线跑一遍 apply()：路由 / provider 注
 |---|---|
 | `link:<checkout 路径>`（插件管理器按目录安装会这么写） | 插件文件留在 checkout 里；checkout 被清理 / 误删 / 跟在 junction 后递归删除，下次启动就是 `cannot resolve profile bundle "dsh-deveco"` |
 | `"0.1.0"` 之类版本号（包没发布到 npm） | 插件页安装会 `ERR_PNPM_FETCH_404` 并回滚 |
-| **`file:./vendor/<pkg>` + profile 内副本** | 文件自足、无需 registry；`pnpm deploy` 幂等重装 |
+| **`file:./vendor/<pkg>` + profile 内副本** | 文件自足、无需 registry；`pnpm deploy -- <profileDir>` 幂等重装 |
 
 Windows 上**永远不要**用 `Remove-Item -Recurse` 删 junction/符号链接：它会跟进目标把内容一起删掉
 （脚本里的 `unlinkIfLinked()` 用 `rmdirSync` 只删链接本身）。

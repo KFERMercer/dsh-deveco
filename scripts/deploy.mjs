@@ -15,8 +15,8 @@
  * manifest 只在内容真的变化时才写：profile 的 package.json 被 dsh-hmr 的配置监听盯着，
  * 无谓的写入会触发一次整 profile 重新组合。
  *
- * 用法：node scripts/deploy.mjs [profileDir] [--quiet]
- *   profileDir 默认 <用户目录>/.dsh/profiles/desktop
+ * 用法：node scripts/deploy.mjs <profileDir> [--quiet]
+ *   profileDir 必填。传正在运行的那个 DSH profile 的目录。
  *
  * 也可以作为模块使用：`import { deploy } from './deploy.mjs'`（scripts/dev.mjs 就靠它）。
  */
@@ -33,7 +33,6 @@ import {
   realpathSync,
   rmdirSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -69,10 +68,10 @@ export function unlinkIfLinked(path) {
 /** 仓库根目录（本文件在 scripts/ 下）。 */
 export const SOURCE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 
-/** 默认 profile 目录。 */
-export function defaultProfileDir() {
-  const home = process.env.USERPROFILE ?? process.env.HOME ?? homedir()
-  return join(home, '.dsh', 'profiles', 'desktop')
+/** profile 目录必须由调用方传入。脚本不替调用方猜是哪个 profile。 */
+export function resolveProfileDir(profileDir) {
+  if (typeof profileDir === 'string' && profileDir.trim() !== '') return profileDir
+  throw new Error('缺少 profile 目录：请把正在运行的 DSH profile 目录作为参数传入')
 }
 
 /**
@@ -182,7 +181,7 @@ function patchManifest(path, mutate, optional = false) {
  * @returns {{profileDir: string, packageDir: string, version: string, files: object, manifests: object}}
  */
 export function deploy(options = {}) {
-  const profileDir = options.profileDir ?? defaultProfileDir()
+  const profileDir = resolveProfileDir(options.profileDir)
   const quiet = options.quiet === true
   const log = options.log ?? ((line) => { if (!quiet) console.log(line) })
 
@@ -291,7 +290,7 @@ function main(argv) {
   const quiet = argv.includes('--quiet')
   const profileDir = argv.find((arg) => !arg.startsWith('--'))
   try {
-    deploy({ profileDir: profileDir ?? defaultProfileDir(), quiet })
+    deploy({ profileDir: resolveProfileDir(profileDir), quiet })
     if (!quiet) console.log('重启 DSH 即可（若未启用 hmr 模块监听）。')
   } catch (error) {
     console.error(`部署失败: ${error.message}`)

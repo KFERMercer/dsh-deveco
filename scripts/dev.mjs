@@ -2,12 +2,12 @@
 /**
  * 一条命令的开发循环：tsdown watch → 包客户端 bundle → 原地部署进 profile。
  *
- * 为什么不是 `pnpm run build && node scripts/deploy.mjs`：
+ * 为什么不是 `pnpm run build && node scripts/deploy.mjs <profileDir>`：
  *   改一次代码就要手动重跑两步、再退出 DSH 重启，非常费事。本脚本把手动步骤压成
  *   「存盘」，剩下的交给 DSH 自己的两条热重载链路：
  *
  *   宿主侧（provider / shim / 工具等 src/*.ts）：
- *     靠 `@deepseek-ai/dsh-hmr` 的模块监听。需要先用 `node scripts/hmr.mjs on`
+ *     靠 `@deepseek-ai/dsh-hmr` 的模块监听。需要先用 `node scripts/hmr.mjs on <profileDir>`
  *     把插件部署目录加进 hmr 的 `root`，否则 hmr 只盯着 profile 配置。
  *     hmr 只认 chokidar 的 `change` 事件，所以 deploy 必须**原地覆盖**写文件。
  *
@@ -20,18 +20,25 @@
  * 换包版本。改这些时本脚本会照常部署，但宿主只在重启时重新读取。
  *
  * 用法：
- *   pnpm run dev                 # 监听 + 自动部署（Ctrl-C 退出）
- *   pnpm run dev -- --once       # 只构建并部署一次（等价于旧的 build + deploy）
- *   pnpm run dev -- <profileDir> # 指定 profile，默认 <用户目录>/.dsh/profiles/desktop
+ *   pnpm run dev -- <profileDir>          # 监听 + 自动部署（Ctrl-C 退出）
+ *   pnpm run dev -- --once <profileDir>   # 只构建并部署一次（等价于旧的 build + deploy）
+ *
+ *   <profileDir> 必填。传正在运行的那个 DSH profile 的目录。
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync, watch } from 'node:fs'
 import { join } from 'node:path'
-import { SOURCE_DIR, defaultProfileDir, deploy } from './deploy.mjs'
+import { SOURCE_DIR, deploy, resolveProfileDir } from './deploy.mjs'
 
 const argv = process.argv.slice(2)
 const once = argv.includes('--once')
-const profileDir = argv.find((arg) => !arg.startsWith('--')) ?? defaultProfileDir()
+let profileDir
+try {
+  profileDir = resolveProfileDir(argv.find((arg) => !arg.startsWith('--')))
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}
 const isWindows = process.platform === 'win32'
 const SRC_LIB = join(SOURCE_DIR, 'lib')
 
@@ -199,7 +206,7 @@ function main() {
 
   console.log('dsh-deveco dev')
   console.log(`  profile:    ${profileDir}`)
-  console.log('  宿主侧改动: 需要 hmr 模块监听（node scripts/hmr.mjs on）才会热重载')
+  console.log(`  宿主侧改动: 需要 hmr 模块监听（node scripts/hmr.mjs on ${profileDir}）才会热重载`)
   console.log('  客户端改动: 由 dsh-client-hmr 自动替换，无需刷新页面')
   console.log('  改 package.json 的 dsh.* / 换版本仍然要重启 DSH')
   console.log('')
@@ -211,7 +218,7 @@ function main() {
   })
   tsdown.on('exit', (code) => {
     if (code !== 0) {
-      console.error(`tsdown --watch 退出（code ${code}）；若提示找不到 tsdown，请改用 pnpm run dev。`)
+      console.error(`tsdown --watch 退出（code ${code}）；若提示找不到 tsdown，请改用 pnpm run dev -- ${profileDir}。`)
     }
     process.exit(code ?? 0)
   })

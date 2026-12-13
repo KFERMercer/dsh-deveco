@@ -12,7 +12,7 @@ pnpm install && pnpm build
 
 然后在 DSH 里安装这个目录：
 
-- Web 或 Desktop 界面：打开侧边栏的“插件”页，点“添加插件”，填入这个目录的绝对路径。例如 `E:\codes\project_about\codecli2apis\dsh-deveco`。插件管理器接受绝对路径、npm 包名和压缩包。绝对路径会把依赖记成 `link:<该目录>`。之后改代码只需执行 `pnpm build`，再重启 DSH。
+- 在 DSH 界面打开侧边栏的“插件”页。点“添加插件”，填入这个目录的绝对路径。例如 `E:\codes\project_about\codecli2apis\dsh-deveco`。插件管理器接受绝对路径、npm 包名和压缩包。绝对路径会把依赖记成 `link:<该目录>`。之后改代码只需执行 `pnpm build`，再重启 DSH。
 - 面向 agent：调用 `plugin_manager` 的 `install_bundle`，`target` 传同一个绝对路径。
 
 装好后重启 DSH。没有开启热更新（HMR）时，运行中的组合不会自动更新。
@@ -32,10 +32,12 @@ npm pack --dry-run   # 检查包里确实有宿主与客户端构建产物
 
 ## 本机开发：一条命令装进 profile
 
-`pnpm deploy` 把构建产物复制到 profile 内的 vendor 目录，依赖写成 `file:./vendor/dsh-deveco`。重启 DSH 后生效。
+`pnpm deploy` 把构建产物复制到你传入的 profile 目录。依赖写成 `file:./vendor/dsh-deveco`。重启 DSH 后生效。
+
+`<profileDir>` 传正在运行的那个 DSH profile 的目录。参数不能省。
 
 ```bash
-pnpm install && pnpm build && pnpm deploy
+pnpm install && pnpm build && pnpm deploy -- <profileDir>
 ```
 
 ```
@@ -49,10 +51,10 @@ pnpm install && pnpm build && pnpm deploy
 | 依赖 | 插件文件位置 | 风险 |
 |---|---|---|
 | `link:<checkout>`（插件页按目录安装） | 仓库里 | 仓库被 `git clean` 或误删，或跟着 junction 递归删除，下次启动会报 `cannot resolve profile bundle`。 |
-| `file:./vendor/dsh-deveco`（`pnpm deploy`） | profile 内 | 仓库改动不影响插件。升级时重新执行 `pnpm build && pnpm deploy`。 |
+| `file:./vendor/dsh-deveco`（`pnpm deploy`） | profile 内 | 仓库改动不影响插件。升级时重新执行 `pnpm build && pnpm deploy -- <profileDir>`。 |
 | `0.1.0` 之类版本号 | profile 内 | 包未发布到 npm 时，插件页的 pnpm 操作会报 `ERR_PNPM_FETCH_404` 并回滚。 |
 
-两种方式可以互换。先用插件页安装（`link:`），再执行一次 `pnpm deploy`，就会改成 `file:`。
+两种方式可以互换。先用插件页安装（`link:`），再执行一次 `pnpm deploy -- <profileDir>`，依赖就会改成 `file:`。
 
 ## 装完怎么验证
 

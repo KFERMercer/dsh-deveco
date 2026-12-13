@@ -21,6 +21,7 @@ const dirs: string[] = []
 
 afterEach(() => {
   globalThis.fetch = realFetch
+  process.env.DEVECO_UPSTREAM_MIN_INTERVAL_MS = '0'
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -408,6 +409,34 @@ describe('shim 401 handling', () => {
       expect(result.status).toBeGreaterThanOrEqual(400)
       expect(result.text).toMatch(/sign in|invalid|auth/i)
       expect((await harness.store.list())[0]?.usable).toBe(false)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('throttles chat requests to the configured minimum interval', async () => {
+    process.env.DEVECO_UPSTREAM_MIN_INTERVAL_MS = '200'
+    const harness = await buildShim(credential())
+    const chatAt: number[] = []
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (isLoopback(url)) return realFetch(input as never)
+      if (url.includes('/exitSessionQueue')) {
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/chat/completions')) {
+        chatAt.push(Date.now())
+        return new Response(SSE_BODY, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      throw new Error(`unexpected upstream call: ${url}`)
+    }) as typeof fetch
+
+    try {
+      const body = { model: 'GLM-5.1-DevEco', messages: [{ role: 'user', content: 'hi' }], stream: true }
+      expect((await chat(harness, body)).status).toBe(200)
+      expect((await chat(harness, body)).status).toBe(200)
+      expect(chatAt).toHaveLength(2)
+      expect((chatAt[1] ?? 0) - (chatAt[0] ?? 0)).toBeGreaterThanOrEqual(180)
     } finally {
       await harness.close()
     }

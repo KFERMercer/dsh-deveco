@@ -15,5 +15,10 @@ export default defineConfig({
     // the convention, and a narrow glob would silently stop running it.
     include: ['test/**/*.{test,spec}.ts'],
     environment: 'node',
+    // 聊天节流间隔设为 0：既有测试不走真实等待。
+    // 节流逻辑在 throttle.spec.ts 和 shim.spec.ts 里单独测。
+    env: {
+      DEVECO_UPSTREAM_MIN_INTERVAL_MS: '0',
+    },
   },
 })

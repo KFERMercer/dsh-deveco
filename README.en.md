@@ -26,7 +26,7 @@ and a local usage ledger.
 ```bash
 pnpm install
 pnpm build      # bundles land in lib/
-pnpm deploy     # sync lib/ into ~/.dsh/profiles/desktop/node_modules/dsh-deveco
+pnpm deploy -- <profileDir>  # sync lib/ into <profileDir>/node_modules/dsh-deveco; pass the running profile's directory
 ```
 
 Restart DSH, then open **Settings → Plugins → DSH DevEco Connect** and sign in.

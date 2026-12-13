@@ -65,6 +65,7 @@ export { DevecoUsageTracker, type UsageSnapshot } from './usage.ts'
 export { DevecoCheckinLedger, runCheckin, type CheckinOutcome, type CheckinSnapshot } from './checkin.ts'
 export { discoverModels, refreshCatalog, type DiscoveryOutcome } from './discovery.ts'
 export { DevecoQueueGate } from './queue.ts'
+export { UpstreamThrottle, upstreamThrottle, throttleUpstream } from './throttle.ts'
 export { startLogin, type LoginOutcome, type StartedLogin } from './login.ts'
 export { DEVECO_VERSION } from './version.ts'
 
