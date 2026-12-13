@@ -30,7 +30,7 @@
 - npm：发布包已包含构建产物，可直接填 `dsh-deveco`。
 
 ```bash
-git clone https://github.com/ykallan/dsh-deveco.git
+git clone https://github.com/KFERMercer/dsh-deveco.git
 cd dsh-deveco
 pnpm install
 pnpm build

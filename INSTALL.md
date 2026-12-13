@@ -5,7 +5,7 @@
 ## 方式一：按本地目录安装（推荐）
 
 ```bash
-git clone https://github.com/ykallan/dsh-deveco.git
+git clone https://github.com/KFERMercer/dsh-deveco.git
 cd dsh-deveco
 pnpm install && pnpm build
 ```
