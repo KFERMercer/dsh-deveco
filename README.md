@@ -91,7 +91,6 @@ DevEco 没有额度查询接口。它只提供登录、`codeGenie/modelConfig`�
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `enabledModels` | `[]` | 模型选择器里允许出现的模型 id。空表示全部。 |
-| `showDock` | `true` | 对话输入框下方那行 DevEco 状态。 |
 | `showSidebarPanel` | `false` | 侧边栏图标列里的入口。图标列是共用资源，默认不占。 |
 | `showSettingsEntry` | `true` | 设置左侧导航里的入口。 |
 | `autoCheckin` | `false` | 每天自动签到。启动 30 秒后一次，之后每 6 小时检查，一天只签一次。 |

@@ -8,8 +8,6 @@ declare const styles: {
   readonly "accountTitle": string
   readonly "card": string
   readonly "checkinRow": string
-  readonly "dockLine": string
-  readonly "dockSeparator": string
   readonly "error": string
   readonly "footer": string
   readonly "footerTitle": string

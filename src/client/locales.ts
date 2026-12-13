@@ -94,7 +94,6 @@ export interface DevecoSettingsKey {
   quotaExhaustedNotice: string
 
   displayTitle: string
-  showDock: string
   showSidebar: string
   showSettings: string
   autoCheckin: string
@@ -110,11 +109,6 @@ export interface DevecoSettingsKey {
   doctor: string
   doctorOk: string
   doctorFail: string
-
-  dockProvider: string
-  dockUsage: string
-  dockCheckin: string
-  dockNone: string
 }
 
 export const zh: DevecoSettingsKey = {
@@ -204,7 +198,6 @@ export const zh: DevecoSettingsKey = {
   quotaExhaustedNotice: '{count} 个账号在本窗口被上游判为额度用尽',
 
   displayTitle: '显示',
-  showDock: '在对话输入框下方显示 DevEco 状态行',
   showSidebar: '在侧边栏图标列显示 DevEco 入口',
   showSettings: '在设置左侧导航显示 DevEco 入口',
   autoCheckin: '每天自动签到',
@@ -220,11 +213,6 @@ export const zh: DevecoSettingsKey = {
   doctor: '体检',
   doctorOk: '体检通过',
   doctorFail: '体检发现问题：{detail}',
-
-  dockProvider: 'Provider DevEco',
-  dockUsage: '今日 {tokens} tokens',
-  dockCheckin: '已签到',
-  dockNone: '未登录',
 }
 
 export const en: DevecoSettingsKey = {
@@ -314,7 +302,6 @@ export const en: DevecoSettingsKey = {
   quotaExhaustedNotice: '{count} account(s) are out of quota for this window',
 
   displayTitle: 'Display',
-  showDock: 'Show the DevEco status line under the chat input box',
   showSidebar: 'Show a DevEco entry in the sidebar icon column',
   showSettings: 'Show a DevEco entry in the settings left navigation',
   autoCheckin: 'Check in automatically every day',
@@ -330,9 +317,4 @@ export const en: DevecoSettingsKey = {
   doctor: 'Diagnose',
   doctorOk: 'All checks passed',
   doctorFail: 'A check failed: {detail}',
-
-  dockProvider: 'Provider DevEco',
-  dockUsage: '{tokens} tokens today',
-  dockCheckin: 'Checked in',
-  dockNone: 'Not signed in',
 }

@@ -156,7 +156,7 @@ describe('apply()', () => {
       expect(paths).toEqual([
         '/api/deveco/accounts',
         '/api/deveco/checkin',
-        '/api/deveco/dock',
+        '/api/deveco/display',
         '/api/deveco/doctor',
         '/api/deveco/enabled-models',
         '/api/deveco/login',
@@ -206,7 +206,7 @@ describe('apply()', () => {
       expect(parsed.status.signedIn).toBe(false)
       expect(parsed.status.accounts).toEqual([])
       expect(parsed.status.models).toEqual([])
-      expect(parsed.status.dock).toMatchObject({ dock: true, sidebar: false, settingsEntry: true, autoClaim: false })
+      expect(parsed.status.display).toMatchObject({ sidebar: false, settingsEntry: true, autoClaim: false })
       const shim = parsed.status.shim as { port: number }
       expect(shim.port).toBeGreaterThan(0)
       expect(parsed.status.providerRegistered).toBe(true)
@@ -235,12 +235,12 @@ describe('apply()', () => {
     const { ctx, routes, dispose } = fakeContext()
     apply(ctx as never, {})
     try {
-      await waitFor(() => routes.some(route => route.path === '/api/deveco/dock'))
-      const route = routes.find(entry => entry.path === '/api/deveco/dock')
+      await waitFor(() => routes.some(route => route.path === '/api/deveco/display'))
+      const route = routes.find(entry => entry.path === '/api/deveco/display')
       const res = fakeRes()
       await route?.handler(fakeReq({
         method: 'GET',
-        url: '/api/deveco/dock',
+        url: '/api/deveco/display',
         headers: { host: '127.0.0.1:58852', origin: 'https://evil.example.com' },
       }), res)
       expect(res.status).toBe(403)
@@ -254,12 +254,12 @@ describe('apply()', () => {
     const { ctx, routes, dispose } = fakeContext()
     apply(ctx as never, {})
     try {
-      await waitFor(() => routes.some(route => route.path === '/api/deveco/dock'))
-      const route = routes.find(entry => entry.path === '/api/deveco/dock')
+      await waitFor(() => routes.some(route => route.path === '/api/deveco/display'))
+      const route = routes.find(entry => entry.path === '/api/deveco/display')
       const res = fakeRes()
       await route?.handler(fakeReq({
         method: 'POST',
-        url: '/api/deveco/dock',
+        url: '/api/deveco/display',
         headers: { host: '127.0.0.1:58852', 'content-type': 'text/plain' },
       }), res)
       expect(res.status).toBe(415)

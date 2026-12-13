@@ -4,34 +4,33 @@
  * 同一张卡片会同时挂在三个地方（设置页、侧边栏整页、bundle 详情页），它们必须看到同一份
  * 开关状态；各自 `fetch` 会让刚点开的开关在另一处又弹回去。
  *
- * @module dsh-deveco/client/dock-store
+ * @module dsh-deveco/client/display-store
  */
 
-import type { DevecoDockFlags } from '../web-status.ts'
+import type { DevecoDisplayFlags } from '../web-status.ts'
 
-export const DEFAULT_DOCK_FLAGS: DevecoDockFlags = {
-  dock: true,
+export const DEFAULT_DISPLAY_FLAGS: DevecoDisplayFlags = {
   sidebar: false,
   settingsEntry: true,
   autoClaim: false,
 }
 
-export interface DockSnapshot {
-  dock: DevecoDockFlags
+export interface DisplaySnapshot {
+  display: DevecoDisplayFlags
   writable: boolean
   loaded: boolean
 }
 
-let snapshot: DockSnapshot = { dock: DEFAULT_DOCK_FLAGS, writable: false, loaded: false }
+let snapshot: DisplaySnapshot = { display: DEFAULT_DISPLAY_FLAGS, writable: false, loaded: false }
 const listeners = new Set<() => void>()
 
-export function dockSnapshot(): DockSnapshot {
+export function displaySnapshot(): DisplaySnapshot {
   return snapshot
 }
 
-export function publishDock(patch: { dock?: Partial<DevecoDockFlags>; writable?: boolean }): void {
+export function publishDisplay(patch: { display?: Partial<DevecoDisplayFlags>; writable?: boolean }): void {
   snapshot = {
-    dock: { ...snapshot.dock, ...patch.dock ?? {} },
+    display: { ...snapshot.display, ...patch.display ?? {} },
     writable: patch.writable ?? snapshot.writable,
     loaded: true,
   }
@@ -44,7 +43,7 @@ export function publishDock(patch: { dock?: Partial<DevecoDockFlags>; writable?:
   }
 }
 
-export function subscribeDock(listener: () => void): () => void {
+export function subscribeDisplay(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)

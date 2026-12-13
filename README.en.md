@@ -49,7 +49,6 @@ thinking:
 | Key | Default | Meaning |
 |---|---|---|
 | `enabledModels` | `[]` | Model ids offered in the pickers (empty = all) |
-| `showDock` | `true` | Status line under the chat input box |
 | `showSidebarPanel` | `false` | Entry in the sidebar icon column |
 | `showSettingsEntry` | `true` | Entry in the settings left navigation |
 | `autoCheckin` | `false` | Run the daily check-in automatically |

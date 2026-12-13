@@ -49,7 +49,6 @@ export default defineConfig([
         '@deepseek-ai/dsh-client-ui-primitives',
         '@deepseek-ai/dsh-client-ui-renderer',
         '@deepseek-ai/dsh-client-ui-settings-plugins',
-        '@deepseek-ai/dsh-client-ui-conversation',
         '@deepseek-ai/dsh-client-ui-session',
         '@deepseek-ai/dsh-api-session-controller',
         '@deepseek-ai/dsh-client-locale',

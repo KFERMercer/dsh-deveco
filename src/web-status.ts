@@ -45,7 +45,7 @@ export const DEVECO_TOKEN_PATH = '/api/deveco/token'
 export const DEVECO_ACCOUNTS_PATH = '/api/deveco/accounts'
 export const DEVECO_CHECKIN_PATH = '/api/deveco/checkin'
 export const DEVECO_REFRESH_MODELS_PATH = '/api/deveco/refresh-models'
-export const DEVECO_DOCK_PATH = '/api/deveco/dock'
+export const DEVECO_DISPLAY_PATH = '/api/deveco/display'
 export const DEVECO_DOCTOR_PATH = '/api/deveco/doctor'
 /**
  * GET = 当前额度窗口与「哪些号被上游判过额度用尽」；POST = 重新探测一遍账号可用性。
@@ -58,10 +58,8 @@ export const DEVECO_QUOTA_PATH = '/api/deveco/quota'
 // 契约类型（客户端只认这一份）
 // ---------------------------------------------------------------------------
 
-/** 对话底部的显示开关。 */
-export interface DevecoDockFlags {
-  /** 对话输入框下方那一行（Provider / 模型 / 今日用量）。 */
-  dock: boolean
+/** 界面显示开关。 */
+export interface DevecoDisplayFlags {
   /** 侧边栏图标列里的入口。 */
   sidebar: boolean
   /** 设置左侧导航里的入口。 */
@@ -70,9 +68,8 @@ export interface DevecoDockFlags {
   autoClaim: boolean
 }
 
-/** 缺省值：dock 与 settingsEntry 开着，侧边栏与自动签到关着。 */
-export const DEFAULT_DOCK_FLAGS: DevecoDockFlags = {
-  dock: true,
+/** 缺省值：settingsEntry 开着，侧边栏与自动签到关着。 */
+export const DEFAULT_DISPLAY_FLAGS: DevecoDisplayFlags = {
   sidebar: false,
   settingsEntry: true,
   autoClaim: false,
@@ -119,7 +116,8 @@ export interface DevecoWebStatus {
   checkin: CheckinSnapshot
   /** 额度窗口 + 被上游判过额度用尽的账号（不含剩余额度，上游没有这个数）。 */
   quota: QuotaSnapshot
-  dock: DevecoDockFlags
+  /** 界面显示开关（侧边栏 / 设置入口 / 自动签到）。 */
+  display: DevecoDisplayFlags
   /** 显示开关是否可写（没有 settings 服务时只读）。 */
   writable: boolean
   shim: ShimStats
@@ -167,8 +165,8 @@ export interface DevecoRouteOptions {
   quota: () => QuotaSnapshot
   /** 重新探测账号可用性（不是查余额）。 */
   refreshQuota: () => Promise<QuotaRefreshResult>
-  dock: () => DevecoDockFlags
-  setDock: (patch: Partial<DevecoDockFlags>) => Promise<boolean>
+  display: () => DevecoDisplayFlags
+  setDisplay: (patch: Partial<DevecoDisplayFlags>) => Promise<boolean>
   refreshModels: () => Promise<{ models: number; refreshed: boolean }>
   shimStats: () => ShimStats
   /** provider 是否已注册（ctx.llm.registerAdapter 成功之后为 true）。 */
@@ -280,7 +278,7 @@ export async function buildStatus(deps: DevecoRouteOptions): Promise<DevecoWebSt
       streak: checkin.streaks[summary.id] ?? 0,
     }
   })
-  const dock = deps.dock()
+  const display = deps.display()
   // 学习结果按「账号里样本最多的那个」展示：多账号时每个号都会各自积累样本。
   const learned = summaries.reduce<{ ttlMs: number; source: 'learned' | 'extended' | 'default'; samples: number }>(
     (best, entry) => (entry.ttlSamples > best.samples
@@ -301,7 +299,7 @@ export async function buildStatus(deps: DevecoRouteOptions): Promise<DevecoWebSt
     usage: deps.usage(),
     checkin,
     quota: deps.quota(),
-    dock,
+    display,
     writable: true,
     shim: deps.shimStats(),
     checkinNote: deps.checkinNote,
@@ -616,14 +614,14 @@ function refreshModelsHandler(deps: DevecoRouteOptions): Handler {
   }
 }
 
-function dockHandler(deps: DevecoRouteOptions): Handler {
+function displayHandler(deps: DevecoRouteOptions): Handler {
   return async (req, res) => {
     if (!loopbackRequest(req)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
     if (req.method === 'GET') {
-      json(res, 200, { dock: deps.dock(), writable: true })
+      json(res, 200, { display: deps.display(), writable: true })
       return
     }
     if (req.method !== 'POST') {
@@ -635,17 +633,17 @@ function dockHandler(deps: DevecoRouteOptions): Handler {
       return
     }
     try {
-      const body = JSON.parse(await readBody(req)) as Partial<Record<keyof DevecoDockFlags, unknown>>
-      const patch: Partial<DevecoDockFlags> = {}
-      for (const key of ['dock', 'sidebar', 'settingsEntry', 'autoClaim'] as const) {
+      const body = JSON.parse(await readBody(req)) as Partial<Record<keyof DevecoDisplayFlags, unknown>>
+      const patch: Partial<DevecoDisplayFlags> = {}
+      for (const key of ['sidebar', 'settingsEntry', 'autoClaim'] as const) {
         if (typeof body[key] === 'boolean') patch[key] = body[key]
       }
-      const ok = await deps.setDock(patch)
+      const ok = await deps.setDisplay(patch)
       if (!ok) {
-        json(res, 403, { error: 'dock-not-writable' })
+        json(res, 403, { error: 'display-not-writable' })
         return
       }
-      json(res, 200, { ok: true, dock: deps.dock(), writable: true })
+      json(res, 200, { ok: true, display: deps.display(), writable: true })
     } catch (error: unknown) {
       json(res, 400, { error: safeMessage(error) })
     }
@@ -810,7 +808,7 @@ export function registerDevecoStatusRoutes(ctx: Context, deps: DevecoRouteOption
       ctx.webServer.register({ kind: 'exact', path: DEVECO_ACCOUNTS_PATH, handler: accountsHandler(deps) }),
       ctx.webServer.register({ kind: 'exact', path: DEVECO_CHECKIN_PATH, handler: checkinHandler(deps) }),
       ctx.webServer.register({ kind: 'exact', path: DEVECO_REFRESH_MODELS_PATH, handler: refreshModelsHandler(deps) }),
-      ctx.webServer.register({ kind: 'exact', path: DEVECO_DOCK_PATH, handler: dockHandler(deps) }),
+      ctx.webServer.register({ kind: 'exact', path: DEVECO_DISPLAY_PATH, handler: displayHandler(deps) }),
       ctx.webServer.register({ kind: 'exact', path: DEVECO_DOCTOR_PATH, handler: doctorHandler(deps) }),
       ctx.webServer.register({ kind: 'exact', path: DEVECO_QUOTA_PATH, handler: quotaHandler(deps) }),
     ]

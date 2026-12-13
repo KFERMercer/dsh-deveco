@@ -1,7 +1,7 @@
 /**
  * DevEco 插件的浏览器侧入口。
  *
- * 注册五处界面，全部复用同一张卡片：
+ * 注册四处界面，全部复用同一张卡片：
  *
  * | 槽位 | 什么时候出现 |
  * |---|---|
@@ -9,10 +9,9 @@
  * | `settings.section` | 缺省开（设置左侧导航多一个入口） |
  * | `sidebar.panellist` | 缺省关（图标列是全宿主共用资源） |
  * | `main` | 跟着 `sidebar.panellist` 的打开状态 |
- * | `conversation.input.left` | 当前模型来自 DevEco 时（底部状态行） |
  *
  * `inject` 里只写 `slots` 和 `locale`：依赖缺失会让整个 `apply` 不跑，所以 `layout`
- * 和 `shortcuts` 都是可选（`ctx.get`）。
+ * 是可选（`ctx.get`）。
  *
  * @module dsh-deveco/client
  */
@@ -22,8 +21,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { DevecoDock } from './DevecoDock.tsx'
 import { DevecoPanelIcon, DevecoPanelPage } from './DevecoPanel.tsx'
 import { DevecoPluginCard, type DevecoPluginCardInjected } from './DevecoPluginCard.tsx'
 import { en, zh, type DevecoSettingsKey } from './locales.ts'
@@ -35,7 +32,6 @@ import {
   subscribeSettingsEntryWanted,
   subscribeSidebarPanelWanted,
 } from './panel-switch.ts'
-import { openPluginSettings } from './settings-route.ts'
 
 /** 卡片文案的命名空间。 */
 const NAMESPACE = 'settings.deveco'
@@ -75,31 +71,8 @@ export function apply(ctx: ClientContext): void {
       locale: NAMESPACE,
     }, () => <DevecoPluginCard t={t} />))
 
-    // ---- 对话底部状态行 ---------------------------------------------------
-    const layout = ctx.get('layout') as { selectPanel?: (id: string | null) => void } | undefined
-    const shortcuts = ctx.get('shortcuts') as { invoke?: (id: string, context?: unknown) => void } | undefined
-
-    const openSettings = (): boolean => openPluginSettings({
-      slots: ctx.get('slots') as { entries?: (key: string) => readonly unknown[] } | undefined,
-      shortcuts,
-      sectionId: PANEL_ID,
-      label: () => t('tabLabel'),
-    })
-
-    try {
-      ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-        name: 'conversation.input.left',
-        id: 'deveco-dock',
-        order: 30,
-        locale: NAMESPACE,
-        inject: () => ({ t, zone: 'bar' as const, onOpenSettings: openSettings }),
-      }, DevecoDock))
-    } catch (error: unknown) {
-      // 老宿主没有这个槽：底部状态行缺席，但插件其它部分照常工作。
-      console.warn('[dsh-deveco] conversation dock slot unavailable:', error)
-    }
-
     // ---- 侧边栏图标 + 整页 ------------------------------------------------
+    const layout = ctx.get('layout') as { selectPanel?: (id: string | null) => void } | undefined
     const panelClaims: (() => void)[] = []
     const syncPanel = (): void => {
       for (const claim of panelClaims.splice(0)) {
@@ -183,11 +156,11 @@ export function apply(ctx: ClientContext): void {
     // ---- 初始显隐状态：以服务端为准 ---------------------------------------
     void (async () => {
       try {
-        const response = await fetch('/api/deveco/dock', { headers: { Accept: 'application/json' } })
+        const response = await fetch('/api/deveco/display', { headers: { Accept: 'application/json' } })
         if (!response.ok) return
-        const data = await response.json() as { dock?: { sidebar?: boolean; settingsEntry?: boolean } }
-        setSidebarPanelWanted(data.dock?.sidebar === true)
-        setSettingsEntryWanted(data.dock?.settingsEntry !== false)
+        const data = await response.json() as { display?: { sidebar?: boolean; settingsEntry?: boolean } }
+        setSidebarPanelWanted(data.display?.sidebar === true)
+        setSettingsEntryWanted(data.display?.settingsEntry !== false)
       } catch {
         // 读不到就按缺省：侧边栏关、设置入口开。
       }

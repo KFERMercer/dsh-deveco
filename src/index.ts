@@ -38,7 +38,7 @@ import { fetchModelConfig } from './discovery.ts'
 import { createDevecoShim, type ShimStats } from './shim.ts'
 import { createDevecoAdapter, DEVECO_PROVIDER } from './adapter.ts'
 import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './settings-compat.ts'
-import { registerDevecoStatusRoutes, type DevecoDockFlags } from './web-status.ts'
+import { registerDevecoStatusRoutes, type DevecoDisplayFlags } from './web-status.ts'
 import { startLogin } from './login.ts'
 import { DEVECO_VERSION } from './version.ts'
 
@@ -82,8 +82,6 @@ export const DEVECO_SETTINGS_NS = 'deveco' as SettingsNamespace
 export interface Config {
   /** 模型选择器里允许出现的模型 id（空 = 全部）。 */
   enabledModels?: string[]
-  /** 对话输入框下方的 `Provider DevEco · 模型 · 今日用量` 那一行。 */
-  showDock?: boolean
   /** 侧边栏图标列里的 DevEco 入口。缺省关：图标列是全宿主共用资源。 */
   showSidebarPanel?: boolean
   /** 设置左侧导航里的 DevEco 入口。缺省开。 */
@@ -117,9 +115,6 @@ function unwrapConfig(value: unknown): Config {
 export const Config: z<Config> = z.object({
   enabledModels: z.array(z.string())
     .description('Model ids offered in the model pickers (empty means every model)')
-    .volatile(),
-  showDock: z.boolean().default(true)
-    .description('Show the DevEco line (provider, model, today usage) under the chat input box')
     .volatile(),
   showSidebarPanel: z.boolean().default(false)
     .description('Show a DevEco icon in the DSH sidebar icon column')
@@ -188,18 +183,16 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const quota = new DevecoQuotaTracker()
 
   let current = (): Config => config
-  const dock = (): DevecoDockFlags => ({
-    dock: current().showDock !== false,
+  const display = (): DevecoDisplayFlags => ({
     sidebar: current().showSidebarPanel === true,
     settingsEntry: current().showSettingsEntry !== false,
     autoClaim: current().autoCheckin === true,
   })
 
-  const setDock = async (patch: Partial<DevecoDockFlags>): Promise<boolean> => {
+  const setDisplay = async (patch: Partial<DevecoDisplayFlags>): Promise<boolean> => {
     const settings = ctx.get('settings')
     if (settings === undefined) return false
     await settings.update(settingsCompatNamespace(ctx), {
-      ...patch.dock === undefined ? {} : { showDock: patch.dock },
       ...patch.sidebar === undefined ? {} : { showSidebarPanel: patch.sidebar },
       ...patch.settingsEntry === undefined ? {} : { showSettingsEntry: patch.settingsEntry },
       ...patch.autoClaim === undefined ? {} : { autoCheckin: patch.autoClaim },
@@ -427,8 +420,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
       runCheckin,
       quota: () => quota.snapshot(storeIdsSnapshot()),
       refreshQuota,
-      dock,
-      setDock,
+      display,
+      setDisplay,
       refreshModels,
       shimStats: (): ShimStats => shim.stats(),
       providerRegistered: () => providerRegistered,
@@ -564,7 +557,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   let autoCheckinTimer: ReturnType<typeof setTimeout> | undefined
   const autoCheckinLoop = async (): Promise<void> => {
     if (stopped) return
-    if (!dock().autoClaim) {
+    if (!display().autoClaim) {
       autoCheckinTimer = undefined
       return
     }
@@ -581,7 +574,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
 
   const armAutoCheckin = (): void => {
     if (stopped) return
-    if (!dock().autoClaim) {
+    if (!display().autoClaim) {
       if (autoCheckinTimer !== undefined) clearTimeout(autoCheckinTimer)
       autoCheckinTimer = undefined
       return

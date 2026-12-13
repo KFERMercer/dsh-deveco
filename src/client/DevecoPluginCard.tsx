@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Button, Checkbox, Input, SegmentedTabs, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SegmentedTab, StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  DevecoDockFlags,
+  DevecoDisplayFlags,
   DevecoModelSelection,
   DevecoWebAccount,
   DevecoWebModel,
@@ -20,7 +20,7 @@ import type {
   CheckinOutcome,
   QuotaRefreshResult,
 } from '../web-status.ts'
-import { DEFAULT_DOCK_FLAGS, dockSnapshot, publishDock, subscribeDock } from './dock-store.ts'
+import { DEFAULT_DISPLAY_FLAGS, displaySnapshot, publishDisplay, subscribeDisplay } from './display-store.ts'
 import { setSettingsEntryWanted, setSidebarPanelWanted } from './panel-switch.ts'
 import { accountDisplayName, formatCount, formatTokens, formatWhen } from './format.ts'
 import styles from './DevecoPluginCard.module.css'
@@ -209,7 +209,7 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
   const [tab, setTab] = useState<Tab>('accounts')
   const [token, setToken] = useState('')
   const [notice, setNotice] = useState<string | undefined>(undefined)
-  const [dock, setDock] = useState<DevecoDockFlags>(dockSnapshot().dock ?? DEFAULT_DOCK_FLAGS)
+  const [flags, setFlags] = useState<DevecoDisplayFlags>(displaySnapshot().display ?? DEFAULT_DISPLAY_FLAGS)
   const mounted = useRef(true)
   const [loginUrl, setLoginUrl] = useState<string | undefined>(undefined)
 
@@ -222,10 +222,10 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
       if (!mounted.current) return
       setStatus(next.status)
       setSelection(nextSelection.selection)
-      setDock(next.status.dock)
-      publishDock({ dock: next.status.dock, writable: next.status.writable })
-      setSettingsEntryWanted(next.status.dock.settingsEntry)
-      setSidebarPanelWanted(next.status.dock.sidebar)
+      setFlags(next.status.display)
+      publishDisplay({ display: next.status.display, writable: next.status.writable })
+      setSettingsEntryWanted(next.status.display.settingsEntry)
+      setSidebarPanelWanted(next.status.display.sidebar)
       setError(undefined)
     } catch (caught: unknown) {
       if (!mounted.current) return
@@ -237,7 +237,7 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
     mounted.current = true
     void refresh()
     const timer = setInterval(() => void refresh(), POLL_MS)
-    const unsubscribe = subscribeDock(() => setDock(dockSnapshot().dock))
+    const unsubscribe = subscribeDisplay(() => setFlags(displaySnapshot().display))
     return () => {
       mounted.current = false
       clearInterval(timer)
@@ -464,13 +464,13 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
     }
   }
 
-  const setDockFlag = async (patch: Partial<DevecoDockFlags>): Promise<void> => {
-    setDock(current => ({ ...current, ...patch }))
-    publishDock({ dock: patch })
+  const setDisplayFlag = async (patch: Partial<DevecoDisplayFlags>): Promise<void> => {
+    setFlags(current => ({ ...current, ...patch }))
+    publishDisplay({ display: patch })
     if (patch.sidebar !== undefined) setSidebarPanelWanted(patch.sidebar)
     if (patch.settingsEntry !== undefined) setSettingsEntryWanted(patch.settingsEntry)
     try {
-      await requestJson('/api/deveco/dock', { method: 'POST', body: JSON.stringify(patch) })
+      await requestJson('/api/deveco/display', { method: 'POST', body: JSON.stringify(patch) })
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : String(caught))
     }
@@ -678,23 +678,27 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
         <section id="deveco-panel-display" role="tabpanel" aria-labelledby="deveco-tab-display" className={styles.section}>
           {status !== undefined && status.writable !== true ? <p className={styles.muted}>{t('displayReadonly')}</p> : null}
           <div className={styles.switchRow}>
-            <Switch checked={dock.dock} onChange={next => void setDockFlag({ dock: next })} label={t('showDock')} />
-            <span>{t('showDock')}</span>
-          </div>
-          <div className={styles.switchRow}>
-            <Switch checked={dock.sidebar} onChange={next => void setDockFlag({ sidebar: next })} label={t('showSidebar')} />
+            <Switch
+              checked={flags.sidebar}
+              onChange={next => void setDisplayFlag({ sidebar: next })}
+              label={t('showSidebar')}
+            />
             <span>{t('showSidebar')}</span>
           </div>
           <div className={styles.switchRow}>
             <Switch
-              checked={dock.settingsEntry}
-              onChange={next => void setDockFlag({ settingsEntry: next })}
+              checked={flags.settingsEntry}
+              onChange={next => void setDisplayFlag({ settingsEntry: next })}
               label={t('showSettings')}
             />
             <span>{t('showSettings')}</span>
           </div>
           <div className={styles.switchRow}>
-            <Switch checked={dock.autoClaim} onChange={next => void setDockFlag({ autoClaim: next })} label={t('autoCheckin')} />
+            <Switch
+              checked={flags.autoClaim}
+              onChange={next => void setDisplayFlag({ autoClaim: next })}
+              label={t('autoCheckin')}
+            />
             <span>{t('autoCheckin')}</span>
             <span className={styles.muted}>{t('autoCheckinHint')}</span>
           </div>

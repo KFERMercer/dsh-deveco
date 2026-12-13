@@ -43,7 +43,7 @@ src/adapter.ts, index.ts      pi-ai provider 和组装入口
 src/usage.ts, quota.ts, checkin.ts  用量账本、额度窗口和签到体检
 src/web-status.ts, loopback.ts      状态路由和回环检查（shim 共用）
 src/settings-compat.ts, version.ts  设置 API 兼容和构建版本号
-src/client/*                  浏览器侧卡片、状态行和侧边栏页
+src/client/*                  浏览器侧卡片和侧边栏页
 ```
 
 ## 约定
