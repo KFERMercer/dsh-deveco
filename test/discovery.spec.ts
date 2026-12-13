@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  discoverModels,
   fetchModelConfig,
   parseModelConfig,
   parseTokenCount,
   toModelInfo,
 } from '../src/discovery.ts'
 import { filterEnabledModels, HIDDEN_MODELS, mergeModelLists } from '../src/catalog.ts'
+import type { DevecoAccountStore } from '../src/auth.ts'
 
 describe('parseTokenCount', () => {
   it('keeps plain numbers as tokens', () => {
@@ -160,6 +162,108 @@ describe('fetchModelConfig', () => {
     })) as typeof fetch
     try {
       await expect(fetchModelConfig('token')).rejects.toThrow('code 401')
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('requests the CLI catalog variant by default', async () => {
+    const original = globalThis.fetch
+    const urls: string[] = []
+    globalThis.fetch = (async (input: unknown) => {
+      urls.push(String(input))
+      return new Response(JSON.stringify({
+        code: 200,
+        body: { inner_models: [{ model_configs: [{ model_id: 'GLM-5.3' }] }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      await fetchModelConfig('token')
+      expect(new URL(urls[0] ?? '').searchParams.get('pluginVersion')).toMatch(/^CLI\./)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})
+
+describe('discoverModels', () => {
+  const original = globalThis.fetch
+
+  function fakeStore(): DevecoAccountStore {
+    return {
+      dispatchIds: async () => ['u-1'],
+      resolve: async () => ({ accessToken: 'access' }),
+    } as unknown as DevecoAccountStore
+  }
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+
+  const cliBody = {
+    code: 200,
+    body: {
+      inner_models: [{
+        group_name: 'mep',
+        model_configs: [
+          { model_id: 'DeepSeek-V4.1-Flash-1017', context_window: 1048576, output: 131072 },
+          { model_id: 'GLM-5.3', context_window: 170000, output: 32000 },
+        ],
+      }],
+    },
+  }
+  const massBody = {
+    code: 200,
+    body: {
+      inner_models: [{
+        group_name: 'mass',
+        model_configs: [
+          { model_id: 'deepseek-v4.1-flash-1017', context_window: 1024 },
+          { model_id: 'glm-5.2', context_window: 198 },
+        ],
+      }],
+    },
+  }
+
+  function stubByVariant(cli: () => Response): void {
+    globalThis.fetch = (async (input: unknown) => {
+      const pluginVersion = new URL(String(input)).searchParams.get('pluginVersion') ?? ''
+      return pluginVersion.startsWith('CLI.') ? cli() : jsonResponse(massBody)
+    }) as typeof fetch
+  }
+
+  it('unions the CLI and mass catalogs, deduping the shared DeepSeek model', async () => {
+    stubByVariant(() => jsonResponse(cliBody))
+    try {
+      const outcome = await discoverModels(fakeStore())
+      expect(outcome.anySucceeded).toBe(true)
+      expect(outcome.models.map(model => model.wireId)).toEqual([
+        'DeepSeek-V4.1-Flash-1017',
+        'glm-5.2',
+        'GLM-5.3',
+      ])
+      expect(outcome.models.find(model => model.wireId === 'GLM-5.3')?.id).toBe('GLM-5.3-DevEco')
+      expect(outcome.accounts[0]).toMatchObject({ id: 'u-1', models: 3, errors: [] })
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('keeps the surviving catalog when one variant fails', async () => {
+    stubByVariant(() => jsonResponse({ code: 500, body: {} }))
+    try {
+      const outcome = await discoverModels(fakeStore())
+      expect(outcome.anySucceeded).toBe(true)
+      expect(outcome.models.map(model => model.wireId)).toEqual([
+        'deepseek-v4.1-flash-1017',
+        'glm-5.2',
+      ])
+      expect(outcome.accounts[0]?.models).toBe(2)
+      expect(outcome.accounts[0]?.errors).toHaveLength(1)
+      expect(outcome.accounts[0]?.errors[0]).toContain('code 500')
     } finally {
       globalThis.fetch = original
     }

@@ -2,7 +2,8 @@
  * 动态模型发现：`GET /codeGenie/modelConfig`。
  *
  * 上游按**账号**下发模型目录，所以多账号要逐号拉一次再取并集 —— 一个号失败不影响
- * 其它号。结果是「真实可用模型」的唯一来源：目录空就是空，不拿静态名单糊上去。
+ * 其它号；同一账号还要拉两路 `pluginVersion` 变体（见 `config.ts`）。
+ * 结果是「真实可用模型」的唯一来源：目录空就是空，不拿静态名单糊上去。
  *
  * 响应结构（实测，见 `docs/PROTOCOL.md`）：
  *
@@ -21,7 +22,8 @@
 
 import {
   CONTROL_TIMEOUT_MS,
-  DEVECO_CLIENT_TAG,
+  DEVECO_CATALOG_PLUGIN_VERSION,
+  DEVECO_CATALOG_VARIANTS,
   DEVECO_MODEL_CONFIG_URL,
   exposedModelId,
   HIDDEN_MODEL_IDS,
@@ -202,11 +204,12 @@ const MODEL_CONFIG_RETRIES = 1
 export async function fetchModelConfig(
   accessToken: string,
   signal?: AbortSignal,
+  pluginVersion: string = DEVECO_CATALOG_PLUGIN_VERSION,
 ): Promise<ModelConfigFetch> {
   let lastError: unknown
   for (let attempt = 0; attempt <= MODEL_CONFIG_RETRIES; attempt += 1) {
     try {
-      return await fetchModelConfigOnce(accessToken, signal)
+      return await fetchModelConfigOnce(accessToken, pluginVersion, signal)
     } catch (error: unknown) {
       lastError = error
       const message = error instanceof Error ? error.message : String(error)
@@ -226,9 +229,10 @@ export async function fetchModelConfig(
 
 async function fetchModelConfigOnce(
   accessToken: string,
+  pluginVersion: string,
   signal?: AbortSignal,
 ): Promise<ModelConfigFetch> {
-  const url = `${DEVECO_MODEL_CONFIG_URL}?localVersion=0&pluginVersion=${encodeURIComponent(DEVECO_CLIENT_TAG)}`
+  const url = `${DEVECO_MODEL_CONFIG_URL}?localVersion=0&pluginVersion=${encodeURIComponent(pluginVersion)}`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), MODEL_CONFIG_TIMEOUT_MS)
   timer.unref?.()
@@ -272,6 +276,10 @@ export interface DiscoveryOutcome {
 /**
  * 逐号发现并合并。
  *
+ * 上游按 `pluginVersion` 的格式下发两份不重合的目录（见 `config.ts` 的
+ * `DEVECO_CATALOG_VARIANTS`），所以逐号要把两路都拉一次再取并集；其中一路失败
+ * 只记进该账号的 `errors`，不影响另一路和其它账号。
+ *
  * 隐藏模型（`deepseek-v4-flash`）不在上游目录里，单独补在最后 —— 它的窗口和普通模型
  * 完全不同（1M），也不该被合并规则跟别的模型混在一起。
  */
@@ -289,10 +297,19 @@ export async function discoverModels(
         perAccount.push({ id, models: 0, errors: ['no usable credential'] })
         continue
       }
-      const fetched = await fetchModelConfig(resolved.accessToken, signal)
-      const models = fetched.models
-      sets.push([...models])
-      perAccount.push({ id, models: models.length, errors: [] })
+      const ownSets: DevecoModelInfo[][] = []
+      const errors: string[] = []
+      for (const pluginVersion of DEVECO_CATALOG_VARIANTS) {
+        try {
+          const fetched = await fetchModelConfig(resolved.accessToken, signal, pluginVersion)
+          ownSets.push([...fetched.models])
+        } catch (error: unknown) {
+          errors.push(error instanceof Error ? error.message : String(error))
+          if (signal?.aborted === true) break
+        }
+      }
+      sets.push(...ownSets)
+      perAccount.push({ id, models: mergeModelLists(ownSets).length, errors })
     } catch (error: unknown) {
       perAccount.push({ id, models: 0, errors: [error instanceof Error ? error.message : String(error)] })
     }

@@ -1,224 +1,288 @@
-# DevEco protocol notes
+# DevEco 协议笔记
 
-What this plugin relies on, and where each fact came from. Everything here was read from
-two working implementations (`opencode-deveco`, and `deveco-code`'s `packages/opencode`
-plugin) and cross-checked against the live behaviour recorded in those repos.
+这份文档记录插件依赖的上游事实，以及每个事实的出处。
 
-Keep this file in sync with `src/config.ts`: that module is the single source of the
-literals, this file explains *why* they are what they are.
+事实来自两个可用实现：`opencode-deveco`，和 `deveco-code` 的 `packages/opencode` 插件。
+文档还和这两个仓库记录的线上响应做过交叉核对。
+
+`src/config.ts` 是字面值的唯一出处。改路径或请求头时只改那里。
+这份文档只解释原因：为什么是这个值，依据是哪次实测。
 
 ---
 
-## 1. Endpoints
+## 1. 端点
 
-| Purpose | Method | URL |
+| 用途 | 方法 | 地址 |
 |---|---|---|
-| Sign-in page (browser) | GET | `https://cn.devecostudio.huawei.com/console/DevEcoIDE/apply?port=<port>&appid=1008&code=<32hex>` |
-| `tempToken` → `jwtToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/temptoken/check?tempToken=…&site=CN&version=1.0.0&appid=1008` |
-| Validate `jwtToken` / refresh / issue `accessToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/jwToken/check` (headers `refresh`, `jwtToken`) |
-| Model catalog | GET | `https://cn.devecostudio.huawei.com/codeGenie/modelConfig?localVersion=0&pluginVersion=CLI.<version>` |
-| Chat, streaming | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/chat/completions` |
-| Chat, non-streaming | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/no-stream/chat/completions` |
-| Release the server queue slot | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/exitSessionQueue?modelId=<id>` |
-| Sign-in success/failure landing pages | GET | `…/console/DevEcoCode/loginSuccess` · `…/loginFailed` |
+| 登录页（浏览器打开） | GET | `https://cn.devecostudio.huawei.com/console/DevEcoIDE/apply?port=<port>&appid=1008&code=<32hex>` |
+| `tempToken` 换 `jwtToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/temptoken/check?tempToken=…&site=CN&version=1.0.0&appid=1008` |
+| 校验 `jwtToken`、续期、签发 `accessToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/jwToken/check`（请求头 `refresh`、`jwtToken`） |
+| 模型目录 | GET | `https://cn.devecostudio.huawei.com/codeGenie/modelConfig?localVersion=0&pluginVersion=CLI.<version>` |
+| 聊天（流式） | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/chat/completions` |
+| 聊天（非流式） | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/no-stream/chat/completions` |
+| 释放服务端排队槽位 | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/exitSessionQueue?modelId=<id>` |
+| 登录成功和失败的落地页 | GET | `…/console/DevEcoCode/loginSuccess`、`…/loginFailed` |
 
-Only the China site is served: the callback must carry `siteId=1`, and a non-`CN`
-`nationalCode` is refused.
+只支持中国站。回调必须带 `siteId=1`。`nationalCode` 不是 `CN` 时，上游直接拒绝。
 
-## 2. Sign-in
+## 2. 登录
 
-Not standard OAuth2 — **no PKCE, no client_secret, no `response_type`**. The browser is
-sent to the sign-in page with a per-session random 32-hex `code`, and the page redirects
-back to `http://127.0.0.1:<port>/callback?code=…&tempToken=…&siteId=1`. The callback
-server accepts GET query params or a form-encoded POST body, must bind loopback only, and
-must verify that the returned `code` equals the one it generated.
+登录没有走 OAuth 2.0 的标准流程。没有 PKCE，没有 `client_secret`，没有 `response_type`。
 
-`temptoken/check` answers with **plain text** (the raw JWT), not JSON. `jwToken/check` is
-the same GET that both validates and refreshes; the only difference is the `refresh`
-header (`"false"` / `"true"`). It answers JSON:
+浏览器打开登录页时，地址里带一个随机生成的 32 位十六进制 `code`。
+登录页跳回 `http://127.0.0.1:<port>/callback?code=…&tempToken=…&siteId=1`。
+
+回调服务接受两种请求：GET 查询参数，或表单编码的 POST 请求体。
+服务只能绑定本机回环地址。服务还要核对回调返回的 `code`，它必须等于生成时用的值。
+
+`temptoken/check` 返回纯文本。内容是原始 JWT。
+`jwToken/check` 是同一个 GET 接口，校验和续期都走它。区别只在 `refresh` 头：
+校验时是 `"false"`，续期时是 `"true"`。接口返回 JSON：
 
 ```jsonc
 { "status": true,
   "userInfo": { "accessToken": "…", "refreshToken": "…", "nationalCode": "CN", "realName": true } }
 ```
 
-`accessToken` lives 30 minutes. The wire never says so; 30 minutes is the measured value
-used by both reference implementations, so `ACCESS_TOKEN_TTL_MS` mirrors it.
+`accessToken` 有效期是 30 分钟。上游不返回有效期，这个数是实测值。
+两个参考实现用的也是 30 分钟。`ACCESS_TOKEN_TTL_MS` 照这个值写。
 
-Identity comes only from the JWT payload (`userId`, `userName`, `exp`, `iat`, optional
-`nationalCode` / `isRealName`). There is **no** nickname, avatar, phone, email or plan
-field anywhere in this protocol.
+身份信息只在 JWT 载荷里：`userId`、`userName`、`exp`、`iat`。
+可选字段是 `nationalCode` 和 `isRealName`。
+协议里没有昵称、头像、手机号、邮箱和套餐字段。
 
-## 3. Chat request headers
+## 3. 聊天请求头
 
-| Header | Value |
+| 请求头 | 值 |
 |---|---|
 | `Authorization` | `Bearer <accessToken>` |
 | `Content-Type` | `application/json` |
-| `lang` | `en` (literal) |
-| `Chat-Id` | 32 hex, stable per conversation |
-| `Session-Id` | conversation key, **≤ 32 chars** |
-| `x-deveco-session` | same as `Session-Id` |
-| `x-deveco-task` | fresh 32 hex per turn; must match the `exitSessionQueue` call |
+| `lang` | `en`（固定值） |
+| `Chat-Id` | 32 位十六进制，每个会话稳定不变 |
+| `Session-Id` | 会话键，最长 32 个字符 |
+| `x-deveco-session` | 和 `Session-Id` 相同 |
+| `x-deveco-task` | 每轮新生成 32 位十六进制，必须和同轮的 `exitSessionQueue` 调用一致 |
 | `x-deveco-client` | `deveco-code@<plugin version>` |
-| `x-deveco-project` / `x-deveco-parent-session` | pass-through, optional |
-| `User-Agent` | a desktop Chrome UA |
+| `x-deveco-project`、`x-deveco-parent-session` | 透传，可选 |
+| `User-Agent` | 桌面版 Chrome 的 UA |
 | `accept-language` | `zh-CN` |
-| `X-DevEco-Improvement-Enabled` | `"true"` only when the user opted in |
+| `X-DevEco-Improvement-Enabled` | 仅当用户同意加入改进计划时发 `"true"` |
 
-Conversation key: hash of the **first user message**, not `messages[0]` — `messages[0]`
-is usually the system prompt, which carries dates and paths and would mint a new upstream
-session on every turn (upstream then answers `403 New session request rate exceeded`).
+会话键取第一个用户消息的哈希，不取 `messages[0]`。
 
-`Session-Id` over 32 chars is rejected outright (`SSE request header Session-Id is too
-long`), so upstream ids are normalised: UUIDs lose their hyphens (36 → 32), long strings
-become a stable `sha256().slice(0, 32)`.
+`messages[0]` 通常是系统提示，里面带日期和路径。
+用它生成会话键时，每轮都会新建一个上游会话。
+上游会因此返回 `403 New session request rate exceeded`。
 
-The server keeps per-`(Session-Id, Chat-Id)` queue state, so every finished turn must
-`POST exitSessionQueue` — success, error and abort alike. The release has a hard 3 s
-grace so a wedged release cannot stall the local queue.
+`Session-Id` 超过 32 个字符会被直接拒绝。报错原文是
+`SSE request header Session-Id is too long`。
 
-## 4. Request-body rules (each one otherwise 400s or 403s)
+插件把上游给的 ID 规范化。UUID 去掉连字符，36 个字符变成 32 个。
+更长的字符串取 `sha256().slice(0, 32)`，结果稳定可复现。
 
-1. `developer` role is not in the enum → rewrite to `system`.
-2. `max_completion_tokens` is ignored → map to `max_tokens`; clamp to the channel's
-   declared output cap (32 K for GLM).
-3. `tool_choice` is an enum: `"auto" | "none" | "required"` only. An object form fails the
-   whole request; emulate a forced tool with `"required"` plus a narrowed `tools` array,
-   and degrade to `"auto"` when the tool is not declared.
-4. `reasoning_effort` must be one the model declared, or one the channel accepts.
-   GLM-5.3 declares `low|high|max` (default `high`); snap to the nearest declared tier,
-   drop anything that cannot be mapped. For models declaring no tiers, standard values
-   pass through and `none`/`off` become `thinking: { type: "disabled" }`.
-   The two inner ("mass") models — `deepseek-v4.1-flash-1017` and `glm-5.2` — declare
-   `thinking_mode: "configurable"` but **no** tier list. Measured on 2026-11-20, the wire
-   accepts (error text quotes the enum verbatim):
+服务端按 `(Session-Id, Chat-Id)` 保存排队状态。每轮结束都要调 `exitSessionQueue`。
+成功、报错、中止都要调。释放调用有 3 秒硬上限，它卡住时不能拖住本地队列。
 
-   | Model | Accepted `reasoning_effort` | Distinct tiers |
+## 4. 请求体规则
+
+下面六条不守住，就会收到 400 或 403。
+
+1. `developer` 角色不在上游的枚举里。改写成 `system`。
+2. 上游忽略 `max_completion_tokens`。改成 `max_tokens`。
+   数值按渠道声明的输出上限钳住。GLM 渠道是 32,000。
+3. `tool_choice` 只接受 `"auto"`、`"none"`、`"required"` 三个字符串。
+   传对象形式会让整个请求失败。
+   要强制调用某个工具时发 `"required"`，并收窄 `tools` 数组，只留那个工具。
+   工具不在声明列表里时，退回 `"auto"`。
+4. `reasoning_effort` 只能发模型声明过的档位，或渠道接受的档位。
+
+   GLM-5.3 声明的是 `low|high|max`，默认 `high`。
+   插件先把用户选的档位吸附到最近的声明档位。吸附不到就丢弃这个字段。
+
+   没有声明档位的模型走另一套规则。标准档位值原样发出。
+   `none` 和 `off` 改成 `thinking: { type: "disabled" }`。
+
+   `mass` 组的两个模型不声明档位表：
+   `deepseek-v4.1-flash-1017` 和 `glm-5.2`。
+   两者的 `thinking_mode` 都是 `"configurable"`，但没有 `reasoning_effort` 字段。
+
+   2026-11-20 实测过线上接受的值。报错原文会把枚举原样打出来：
+
+   | 模型 | 接受的 `reasoning_effort` | 有区别的档位 |
    |---|---|---|
    | `deepseek-v4.1-flash-1017` | `none, minimal, low, medium, high, xhigh, ultra, max` | `low, high, max` |
-   | `glm-5.2` | `none, minimal, low, medium, high, xhigh, max` (no `ultra` → 400) | `high, max` |
+   | `glm-5.2` | `none, minimal, low, medium, high, xhigh, max`（没有 `ultra`，发了报 400） | `high, max` |
 
-   Both collapse the extra values (deepseek: `minimal→low`, `medium/high/xhigh→high`,
-   `ultra/max→max`; glm-5.2: `low/medium→high`, `xhigh→max`), so the plugin only offers
-   the distinct column — a selector full of aliases that all send the same thing is a lie.
-   `reasoning_effort: "none"` really disables thinking (measured `reasoning_tokens: 0`), so
-   it is offered as Off **for these two models only**; a model that rejects it must never
-   be sent it. Defaults are `high` for both, sent explicitly.
-5. Thinking must be requested explicitly (`chat_template_kwargs.enable_thinking: true`).
-   Otherwise GLM writes its reasoning into `content`, terminated by a stray `</think>`.
-   Both inner models accept this kwarg too (verified), and `reasoning_effort: "none"`
-   still wins over it, so Off keeps `reasoning_tokens` at 0 even with the kwarg present.
-6. Images on a text-only model are a 403. Reroute the turn to the vision model and drop
-   `tools`/`tool_choice` (that model emits tool calls as text); if only the history holds
-   images, replace them with `[图片]` and keep the current model.
+   两个模型都会折叠多余的值。DeepSeek 的折叠是：
+   `minimal→low`，`medium/high/xhigh→high`，`ultra/max→max`。
+   GLM-5.2 的折叠是：`low/medium→high`，`xhigh→max`。
 
-Channel limits: GLM-5.1 / GLM-5.3 are declared at **170 000 context / 32 000 output** on
-this channel — below the public Zhipu spec. `deepseek-v4-flash` is a hidden model: it is
-not in `modelConfig`, but it works, and it caps at 1 044 480 input tokens.
+   `reasoning_effort: "none"` 能真关闭思考。实测返回的 `reasoning_tokens` 是 0。
+   不接受 `none` 的模型不能发这个值。发之前先确认模型声明。
+   两个模型的默认档位都是 `high`。
 
-### Context window and output cap are independent
+5. 思考内容要显式索要：`chat_template_kwargs.enable_thinking: true`。
 
-`context_window` is how much input fits; `output` is how many tokens one reply may emit.
-A 1M-context model still stops at a few tens of thousands of output tokens.
+   不索要时，GLM 会把思考写进 `content`。
+   正文里还会留一个孤立的 `</think>`。
+   两个 `mass` 模型也接受这个参数，实测确认过。
+   `"none"` 的优先级更高，能压过这个参数。关思考时 `reasoning_tokens` 仍是 0。
 
-This matters because pi-ai picks the request's ceiling from
+6. 纯文本模型收到图片会报 403。
+
+   本轮有图片时改路由到视觉模型，并删掉 `tools` 和 `tool_choice`。
+   视觉模型只会把工具调用当文本输出，不发结构化调用。
+   只有历史记录里有图片时，原地把图片换成 `[图片]`，保持当前模型。
+
+GLM-5.1 和 GLM-5.3 在这个渠道的声明是 170,000 上下文、32,000 输出。
+这个数低于智谱公版的规格。
+
+`deepseek-v4-flash` 曾能绕过目录直接调用。
+2026-11-20 起它返回 `403 Invalid model`。插件已不再暴露这个模型。
+
+### 上下文窗口和输出上限是两回事
+
+`context_window` 是最多能输入多少 token。`output` 是单次回复最多输出多少 token。
+窗口有 1M 的模型，输出也只有几万 token。这个上限照样生效。
+
+关键在 pi-ai 的取数规则。它按这个顺序取输出上限：
+
 `params.max_tokens ?? params.max_completion_tokens ?? model.maxTokens`
-(`openai-completions.js`), and reasoning content **shares** that budget with the answer.
-A conservative fallback there silently truncates long replies mid-reasoning, and the
-symptom is a "reached output token limit" notice that repeats after every "continue".
 
-So `maxTokens` on a model descriptor is a channel fact, not a guess: declare the ceiling
-(`DEVECO_OUTPUT_CEILING`, 32 000) whenever upstream omits `output`, never a small default.
-Upstream may also send `output` as `"32K"`; expand unit suffixes before using it.
+代码在 `openai-completions.js` 里。推理内容和正文共用这个额度。
+兜底值给小了，长回复会在推理途中被截断。
+用户会反复看到达到上限的提示，点继续也绕不过去。
 
-## 5. Model catalog
+所以模型描述里的 `maxTokens` 要写渠道上限，不要猜一个小数字兜底。
+上游没给 `output` 时写 `DEVECO_OUTPUT_CEILING`，也就是 32,000。
+上游还可能把 `output` 写成 `"32K"`。用之前先展开单位后缀。
 
-`codeGenie/modelConfig` returns, per account:
+## 5. 模型目录
+
+同一个账号能拿到两份目录。差别只在请求参数 `pluginVersion` 的格式。
+`CLI.<version>` 给一份，`deveco-code@<version>` 给另一份。版本号写什么不影响结果。
+下面两份都是 2026-12-13 用同一账号实测的，只留目录解析用到的字段。
+
+`pluginVersion=CLI.<version>` 返回 `body.version` 为 19 的目录。
+里面只有一个 `mep` 组，`outer_models` 是空数组：
 
 ```jsonc
 { "code": 200,
-  "body": { "inner_models": [{
-    "group_name": "GLM",
-    "task_default_model_map": { "small_model": "GLM-5.1", "blacklist": "Qwen3_5_…" },
-    "model_configs": [{
-      "model_id": "GLM-5.3",
-      "thinking_mode": "on",
-      "input_modalities": ["text"],
-      "context_window": 170000,
-      "output": "32000",
-      "tool_call_mode": "tool_calls",
-      "reasoning_effort": "{\"level\":[\"low\",\"high\",\"max\"],\"default\":\"high\"}"
-    }, {
-      "model_id": "glm-5.2",
-      "thinking_mode": "configurable",
-      "input_modalities": ["text"],
-      "context_window": 198,
-      "tool_call_mode": "tool_calls"
-    }] }] } }
+  "body": { "version": 19, "inner_models": [{
+    "group_name": "mep", "protocol": "openai",
+    "task_default_model_map": {
+      "small_model": "DeepSeek-V4.1-Flash-1017",
+      "ui_verification": "Qwen3_5_397B_A17B_w8a8_single",
+      "blacklist": "Qwen3_5_397B_A17B_w8a8_single" },
+    "model_configs": [
+      { "model_id": "DeepSeek-V4.1-Flash-1017", "thinking_mode": "on",
+        "input_modalities": ["text", "image", "video"],
+        "context_window": 1048576, "output": 131072,
+        "reasoning_effort": "{\"level\":[\"low\",\"high\",\"max\"],\"default\":\"high\"}",
+        "tool_call_mode": "tool_calls" },
+      { "model_id": "GLM-5.3", "thinking_mode": "on",
+        "input_modalities": ["text"],
+        "context_window": 170000, "output": 32000,
+        "reasoning_effort": "{\"level\":[\"low\",\"high\",\"max\"],\"default\":\"high\"}",
+        "tool_call_mode": "tool_calls" },
+      { "model_id": "Qwen3_5_397B_A17B_w8a8_single", "thinking_mode": "configurable",
+        "input_modalities": ["text", "image"],
+        "context_window": 32768, "output": 8192, "tool_call_mode": "none" }
+    ] }] } }
 ```
 
-`thinking_mode` has three values: `on` (always thinks), `off` (never thinks) and
-`configurable` (thinking is on by default, tiers can be requested). **`configurable` still
-means a reasoning model** — the two inner models only ever publish this value, and they
-do accept `reasoning_effort` even though the key is absent from their config entry.
+`pluginVersion=deveco-code@<version>` 返回 `body.version` 为 41 的目录。
+它带 `mass` 组和 6 组 `outer_models`。`mass` 组只有两个模型：
 
-`output` may be a string or a number. `reasoning_effort` may also be a plain JSON array on
-older payloads. `task_default_model_map.blacklist` (comma-separated) removes models.
+```jsonc
+{ "code": 200,
+  "body": { "version": 41, "inner_models": [{
+    "group_name": "mass", "protocol": "inner",
+    "task_default_model_map": {
+      "harmony_os_act": "glm-5.2",
+      "code_complete": "deepseek-v4.1-flash-1017",
+      "inline_chat": "deepseek-v4.1-flash-1017",
+      "page_generate": "deepseek-v4.1-flash-1017",
+      "harmony_os_chat": "deepseek-v4.1-flash-1017",
+      "smart_profiler": "deepseek-v4.1-flash-1017" },
+    "model_configs": [
+      { "model_id": "deepseek-v4.1-flash-1017", "thinking_mode": "configurable",
+        "input_modalities": ["text"], "context_window": 1024,
+        "tool_call_mode": "tool_calls" },
+      { "model_id": "glm-5.2", "thinking_mode": "configurable",
+        "input_modalities": ["text"], "context_window": 198,
+        "tool_call_mode": "tool_calls" }
+    ] }] } }
+```
 
-The payload also contains `body.outer_models[]` (external providers: DeepSeek, Z.ai,
-DashScope, OpenAI, Anthropic, Gemini, each with its own `url` and `protocol`). This plugin
-currently serves **inner models only**; `outer_models` is not parsed.
+不带 `pluginVersion` 时，上游返回 HTTP 400。两份目录不重合，单用哪份都不全。
+目录发现逐账号把两份都拉一次，再取并集。
+其中一份失败时，错误只记进该账号的 `errors`，不影响另一份和其他账号。
 
-Public ids: `GLM-5.1` / `GLM-5.3` are exposed as `GLM-5.1-DevEco` / `GLM-5.3-DevEco` to
-keep them distinguishable from the public Zhipu models; the wire always carries the bare
-id. Everything else passes through unchanged.
+`thinking_mode` 有三个值。`on` 是始终思考，`off` 是从不思考。
+`configurable` 是默认开思考，可以用 `reasoning_effort` 调档位。
+`configurable` 仍然是思考模型。`mass` 组的两个模型只发这个值。
+它们不发 `reasoning_effort` 字段，但线上仍然接受这个参数。
 
-## 6. There is no check-in, points or quota endpoint
+`output` 可能是字符串，也可能是数字。
+旧响应里 `reasoning_effort` 可能是纯数组，按 JSON 文本解析失败时再按数组认。
+`task_default_model_map.blacklist` 用逗号分隔。名单里的模型要从目录里剔除。
 
-A keyword sweep over both reference implementations (`checkin`, `sign-in`, `daily`,
-`welfare`, `credit`, `quota`, `balance`, `points`, `积分`, `签到`, `领取`) finds **no**
-DevEco endpoint for any of them. The only "sign" in the protocol is the legal-agreement
-signature (`as.user.sign` on the TMS service), which is not a daily reward.
+响应体里还有 `body.outer_models`。每组是一个外部厂商：自己的 `url` 和 `protocol`。
+实测有 6 组：Alibaba Cloud、DeepSeek、Z.ai、Anthropic、Gemini、OpenAI。
+插件现在只服务 `inner_models`，`outer_models` 不解析。
 
-The complete endpoint inventory is: sign-in page, `temptoken/check`, `jwToken/check`,
-`codeGenie/modelConfig`, the two chat paths, `exitSessionQueue`, `codeGenie/bigSearch`,
-`codeGenie/cli/trace/upload`, and the two landing pages. **None of them reports a remaining
-balance**, and there is no way to ask for one.
+对外 ID 是这样来的：`GLM-5.3` 显示为 `GLM-5.3-DevEco`。
+加后缀是为了和智谱公版区分。发请求时仍用裸 ID，也就是 `GLM-5.3`。
+`GLM-5.1` 的同名映射保留着。它现在不在任何一份目录里，老会话仍认这个名字。
+其他模型不改名，原样透传。
 
-DevEco's free quota simply resets every day — **08:00 local time** according to field
-reports (2026-10), not at midnight. `DEVECO_QUOTA_RESET_HOUR` overrides it in this plugin
-because upstream can change it. There is nothing to claim.
+## 6. 没有签到、积分或额度接口
 
-So this plugin's "check-in" is a **real daily probe** instead of a fake claim button: it
-fetches the model catalog for each account once a day, which proves the credential still
-works, records the result, and keeps a streak. A rejected credential is marked "sign in
-again" right away.
+两个参考实现里搜过这些关键词，全部搜不到对应接口：
 
-### What quota information *is* observable
+`checkin`、`sign-in`、`daily`、`welfare`、`credit`、`quota`、`balance`、`points`、积分、签到、领取。
 
-| Observable | Source | Used for |
+协议里唯一的 “sign” 是 TMS 服务上的法律协议签名 `as.user.sign`。它和每日奖励无关。
+
+完整接口清单只有这些：登录页、`temptoken/check`、`jwToken/check`、
+`codeGenie/modelConfig`、两个聊天路径、`exitSessionQueue`、
+`codeGenie/bigSearch`、`codeGenie/cli/trace/upload` 和两个落地页。
+没有一个接口返回剩余额度。上游也没有查询余额的接口。
+
+免费额度每天重置。按用户实测（2026-10）是每天本地时间 08:00，不是零点。
+上游改了重置时刻，插件要跟得上。所以重置小时做成可配置项 `DEVECO_QUOTA_RESET_HOUR`。
+没有可领取的东西。
+
+所以插件里的签到只做每日体检：
+它每天逐账号拉一次模型目录。能拉通就证明凭证还活着。
+结果记进台账，连续天数接着算。凭证被拒时直接标记“需要重新登录”。
+
+### 哪些额度信息能拿到
+
+| 能拿到的信息 | 来源 | 用途 |
 |---|---|---|
-| tokens this plugin sent | `usage` in responses | the local window ledger (this machine only) |
-| "out of quota" | `403` with `error.type: "UserRateLimit"`, or `FreeUsageLimitError` in the body, or `429` | per-account mark, cleared when the window rolls |
-| reset boundary | 08:00 local, measured | the quota window shown in the card |
+| 本插件发出的 token 数 | 响应里的 `usage` | 本机窗口账本，只记这台机器 |
+| 额度用尽 | `403` 且 `error.type` 是 `"UserRateLimit"`、响应体里的 `FreeUsageLimitError`、或 `429` | 按账号标记，窗口滚动后清除 |
+| 额度重置时刻 | 本地时间 08:00，实测值 | 卡片上显示的额度窗口 |
 
-**Never** present a computed "remaining" number: there is no honest source for it. And do
-not treat `403 ModelServiceError` / `Full inference timed out` as quota exhaustion — that is
-someone else loading the service, not the account's quota.
+不要编造“还剩多少”这个数字，因为没有来源能算出它。
+`403 ModelServiceError` 和 `Full inference timed out` 不要当成额度用尽。
+那表示服务端过载，这个账号的额度没有用尽。
 
-Do not turn the check-in into a "claim reward" button without an endpoint to back it.
+没有接口能支撑领取动作，不要把签到改成“领取奖励”按钮。
 
-## 7. Error semantics worth preserving
+## 7. 错误处理约定
 
-- `401` → the credential is dead **only after** the retry policy is exhausted: sleep 5 s,
-  refresh the token, retry the same account, at most 5 times. The delay matters because
-  the token service propagates a fresh token with a short lag — refreshing immediately
-  after a 401 often still returns the old state. After 5 failures the account is marked
-  for re-login and the request stops.
-- `403 ModelServiceError` / overload → retry on another account.
-- `429` → queue/rate limit → retry on another account.
-- `400` containing `too long` / `prompt length` / `maximum input length` → context
-  overflow; append the channel limit hint instead of guessing.
-- A `200` response can still start with an SSE frame carrying `{"error":…}`; peek the first
-  frame and surface it as an error instead of letting the renderer print JSON.
+这些语义不要改动。改任何一条之前先确认上游行为没变。
+
+- `401`：先不要判凭证死亡。重试策略走完才算数：
+  等 5 秒，刷新令牌，同一账号重试，最多 5 次。
+  等待有用。新令牌在令牌服务里传播有延迟，马上重试常常还拿到旧状态。
+  5 次都失败后，标记该账号需要重新登录，并停掉这次请求。
+- `403 ModelServiceError` 或过载：换一个账号重试。
+- `429`：队列或限流问题。换一个账号重试。
+- `400` 且报错里含 `too long`、`prompt length` 或 `maximum input length`：
+  这是上下文超限。回复加上渠道上限提示，不要猜数值。
+- `200` 响应也可能以带 `{"error":…}` 的 SSE 帧开头。
+  先看第一帧。发现错误就当错误上报，不要让渲染层把 JSON 直接打出来。

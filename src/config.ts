@@ -109,6 +109,21 @@ export const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) App
 export const DEVECO_CLIENT_TAG = `deveco-code@${DEVECO_VERSION}`
 
 /**
+ * 目录请求的 `pluginVersion`（`CLI.<version>`）：官方客户端用的形式。
+ *
+ * 上游按这个参数的**格式**分叉下发目录：`CLI.*` 给一份目录，`deveco-code@*` 给另一份，
+ * 两份的模型集合不重合，哪份都不完整——目录发现要把两路都拉回来取并集。
+ * 格式之外的版本号本身不影响下发内容。
+ */
+export const DEVECO_CATALOG_PLUGIN_VERSION = `CLI.${DEVECO_VERSION}`
+
+/** 目录发现要拉的两路 `pluginVersion` 取值。 */
+export const DEVECO_CATALOG_VARIANTS: readonly string[] = [
+  DEVECO_CATALOG_PLUGIN_VERSION,
+  DEVECO_CLIENT_TAG,
+]
+
+/**
  * 渠道级输出上限。
  *
  * 这是**输出**（max_tokens）的上限，和上下文窗口无关 —— 1M 上下文的模型也照样只能
