@@ -114,6 +114,26 @@ describe('piModelFor', () => {
     expect(model.thinkingLevelMap?.off).toBe('none')
   })
 
+  it('keeps every fixed tier selectable for a model on the fixed fallback (default preselected elsewhere)', () => {
+    const model = piModelFor(info({
+      reasoning: true,
+      thinking: { levels: ['low', 'medium', 'high', 'max'], default: 'default', offLevel: 'none' },
+    }), 'http://x/v1')
+    expect(model.thinkingLevelMap).toMatchObject({
+      off: 'none', low: 'low', medium: 'medium', high: 'high', max: 'max',
+    })
+  })
+
+  it('offers no Off when the declared tiers carry no disabling value', () => {
+    const model = piModelFor(info({
+      reasoning: true,
+      thinking: { levels: ['low', 'high', 'max'], default: 'high', declared: true },
+    }), 'http://x/v1')
+    expect(model.thinkingLevelMap?.off).toBeNull()
+    expect(model.thinkingLevelMap?.medium).toBeNull()
+    expect(model.thinkingLevelMap?.high).toBe('high')
+  })
+
   it('does not invent a tier ladder for a thinking model that declares no tiers', () => {
     // 回归：`info.reasoning=true` 但没有任何档位（例如只声明 thinking_mode:on 的 GLM-5.1），
     // pi-ai 会把「未声明」当支持，界面于是显示它根本不能用的 Off/Minimal/Low/Medium/High。

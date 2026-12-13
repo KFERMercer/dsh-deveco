@@ -67,12 +67,11 @@ pnpm build && pnpm deploy -- <profileDir>
 
 ## 思考强度
 
-模型选择器旁的档位固定为 Default、Low、Medium、High、Max，默认 High，并提供 Off。
+模型选择器旁的档位分两种来源：
 
 - Default：不发送 `reasoning_effort`，使用服务器默认值。
-- Low、Medium、High、Max：固定可选，不依赖上游声明。
-- Off：发送 `reasoning_effort: "none"`，关闭思考。
-- 所有模型使用同一套档位，新增模型不需要改代码或配置。
+- 上游声明了档位的模型（如 GLM-5.3、DeepSeek-V4.1-Flash-1017）：直接使用声明的档位（Low、High、Max），默认档取声明的 `default`。声明里没有 `none`，这类模型没有 Off。
+- 没声明档位的模型：使用固定档位 Low、Medium、High、Max 与 Off，默认选 Default（不发送 `reasoning_effort`，走服务器默认值），以便逐个切换测试。
 
 ## 额度
 

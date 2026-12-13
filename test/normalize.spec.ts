@@ -163,6 +163,14 @@ describe('normalizeReasoningEffort', () => {
     expect(result.body.reasoning_effort).toBe('none')
   })
 
+  it('snaps an undeclared tier onto the nearest declared tier', () => {
+    const result = normalizeReasoningEffort(
+      { reasoning_effort: 'medium' },
+      { model: 'GLM-5.3', levels: ['low', 'high', 'max'] },
+    )
+    expect(result.body.reasoning_effort).toBe('high')
+  })
+
   it('drops none for a model that declares tiers but cannot disable thinking', () => {
     const result = normalizeReasoningEffort({ reasoning_effort: 'none' }, { model: 'GLM-5.3', levels: ['low', 'high', 'max'] })
     expect('reasoning_effort' in result.body).toBe(false)

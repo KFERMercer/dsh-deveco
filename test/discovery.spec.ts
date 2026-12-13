@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   discoverModels,
   fetchModelConfig,
+  parseDeclaredThinking,
   parseModelConfig,
   parseTokenCount,
   toModelInfo,
@@ -36,6 +37,37 @@ describe('parseTokenCount', () => {
     expect(parseTokenCount('')).toBeUndefined()
     expect(parseTokenCount('abc')).toBeUndefined()
     expect(parseTokenCount(undefined)).toBeUndefined()
+  })
+})
+
+describe('parseDeclaredThinking', () => {
+  it('parses the JSON-text declaration', () => {
+    expect(parseDeclaredThinking('{"level":["low","high","max"],"default":"high"}'))
+      .toEqual({ levels: ['low', 'high', 'max'], default: 'high', declared: true })
+  })
+
+  it('accepts the legacy plain-array form, deduped and lowercased', () => {
+    expect(parseDeclaredThinking(['Low', 'low', ' Max ']))
+      .toEqual({ levels: ['low', 'max'], declared: true })
+  })
+
+  it('splits a declared none into offLevel instead of a selectable level', () => {
+    expect(parseDeclaredThinking({ level: ['none', 'low'], default: 'none' }))
+      .toEqual({ levels: ['low'], offLevel: 'none', declared: true })
+  })
+
+  it('drops a default that is not among the declared levels', () => {
+    expect(parseDeclaredThinking({ level: ['low', 'high'], default: 'max' }))
+      .toEqual({ levels: ['low', 'high'], declared: true })
+  })
+
+  it('returns undefined for missing or unusable declarations', () => {
+    expect(parseDeclaredThinking(undefined)).toBeUndefined()
+    expect(parseDeclaredThinking('')).toBeUndefined()
+    expect(parseDeclaredThinking('not json')).toBeUndefined()
+    expect(parseDeclaredThinking([])).toBeUndefined()
+    expect(parseDeclaredThinking({ level: ['none'] })).toBeUndefined()
+    expect(parseDeclaredThinking(42)).toBeUndefined()
   })
 })
 
@@ -81,7 +113,7 @@ describe('toModelInfo', () => {
       supportsImages: false,
       reasoning: true,
       toolCall: true,
-      thinking: { levels: ['low', 'medium', 'high', 'max'], default: 'high', offLevel: 'none' },
+      thinking: { levels: ['low', 'high', 'max'], default: 'high', declared: true },
     })
   })
 
@@ -114,11 +146,16 @@ describe('toModelInfo', () => {
     expect(toModelInfo(GROUP.model_configs[2])?.supportsImages).toBe(true)
   })
 
-  it('gives every model the same fixed tiers regardless of its upstream declaration', () => {
-    const expected = { levels: ['low', 'medium', 'high', 'max'], default: 'high', offLevel: 'none' }
+  it('falls back to the fixed tiers with Default preselected when the model declares none', () => {
+    const expected = { levels: ['low', 'medium', 'high', 'max'], default: 'default', offLevel: 'none' }
     expect(toModelInfo({ model_id: 'glm-5.2' })?.thinking).toEqual(expected)
     expect(toModelInfo({ model_id: 'glm-5.2', input_modalities: [] })?.thinking).toEqual(expected)
     expect(toModelInfo({ model_id: 'some-new-model' })?.reasoning).toBe(true)
+    // 有声明（含纯数组旧形状）时用声明。
+    expect(toModelInfo({ model_id: 'x', reasoning_effort: ['low', 'max'] })?.thinking)
+      .toEqual({ levels: ['low', 'max'], declared: true })
+    // 解析不出的声明按无声明处理（同样回退固定档位、默认选 Default）。
+    expect(toModelInfo({ model_id: 'x', reasoning_effort: 'not json' })?.thinking).toEqual(expected)
   })
 
   it('rejects an entry without a model id', () => {
@@ -291,6 +328,23 @@ describe('catalog helpers', () => {
   it('merges duplicates keeping the richer record', () => {
     const merged = mergeModelLists([[glm51], [glm53]])
     expect(merged.map(model => model.wireId)).toEqual(['GLM-5.1', 'GLM-5.3'])
+  })
+
+  it('prefers declared tiers over an undeclared record when merging same-id duplicates', () => {
+    const declared = {
+      ...glm53,
+      thinking: { levels: ['low', 'high', 'max'], default: 'high', declared: true } as const,
+    }
+    const fixed = {
+      ...glm53,
+      wireId: 'glm-5.3',
+      thinking: { levels: ['low', 'medium', 'high', 'max'], default: 'default', offLevel: 'none' } as const,
+    }
+    for (const sets of [[[declared], [fixed]], [[fixed], [declared]]] as const) {
+      const merged = mergeModelLists(sets.map(set => [...set]))
+      expect(merged).toHaveLength(1)
+      expect(merged[0]?.thinking).toEqual({ levels: ['low', 'high', 'max'], default: 'high', declared: true })
+    }
   })
 
   it('treats an empty allowlist as "everything"', () => {

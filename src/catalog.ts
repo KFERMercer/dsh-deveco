@@ -4,7 +4,7 @@
  * **目录只放上游给的东西。** 唯一来源是动态发现（`discovery.ts` → `codeGenie/modelConfig`）：
  * 启动时、每小时、以及卡片上「刷新模型」各拉一次，取所有成功账号的并集。
  * 上游没返回的模型就是没有，未登录时目录为空 —— 不拿一份历史名单冒充「可用模型」。
- * 上下文窗口、输出上限与视觉能力取上游字段；思考档位固定为 low/medium/high/max + Off。
+ * 上下文窗口、输出上限与视觉能力取上游字段；思考档位有声明用声明，无声明用本地固定档位（默认选 Default）。
  *
  * @module dsh-deveco/catalog
  */
@@ -24,18 +24,26 @@ export interface DevecoModelThinking {
    * 不会出现（pi-ai 会把 `off` 钉成 `null`），避免给不支持关闭思考的模型发一个会 400 的值。
    */
   offLevel?: string
+  /** true = levels/default 来自上游 `reasoning_effort` 声明；缺省 = 无声明，levels 为本地固定档位。 */
+  declared?: boolean
 }
-
-/** 所有模型统一提供的思考档位。 */
-export const FIXED_THINKING_LEVELS = ['low', 'medium', 'high', 'max'] as const
 
 /** 「关闭思考」在上游线上的取值。 */
 export const THINKING_OFF_LEVEL = 'none'
 
-/** 固定档位表：不随上游下发的模型声明变化。 */
+/** 本地统一档位（无声明模型用）。 */
+export const FIXED_THINKING_LEVELS = ['low', 'medium', 'high', 'max'] as const
+
+/**
+ * 无声明模型用的固定档位表。
+ *
+ * default 是 'default'（与 adapter 的 DEFAULT_REASONING_EFFORT 对齐）：默认不选任何
+ * 线级档位、不发送 reasoning_effort，走服务器默认；low/medium/high/max + Off 全部保留
+ * 在选择器里，不动这几个档位本身，供用户逐个切换测试上游的实际接受情况。
+ */
 export const FIXED_THINKING: DevecoModelThinking = {
   levels: [...FIXED_THINKING_LEVELS],
-  default: 'high',
+  default: 'default',
   offLevel: THINKING_OFF_LEVEL,
 }
 
@@ -139,6 +147,7 @@ export function mergeModelLists(sets: readonly (readonly DevecoModelInfo[])[]): 
 function richerModel(current: DevecoModelInfo, next: DevecoModelInfo): DevecoModelInfo {
   const keep = richerThan(next, current) ? next : current
   const drop = keep === next ? current : next
+  const thinking = pickThinking(keep.thinking, drop.thinking)
   const merged: DevecoModelInfo = {
     ...keep,
     contextWindow: keep.contextWindowKnown === true || drop.contextWindowKnown !== true
@@ -148,10 +157,20 @@ function richerModel(current: DevecoModelInfo, next: DevecoModelInfo): DevecoMod
     supportsImages: keep.supportsImages || drop.supportsImages,
     ...drop.reasoning === true || keep.reasoning === true ? { reasoning: true } : {},
     ...drop.toolCall === true || keep.toolCall === true ? { toolCall: true } : {},
-    ...keep.thinking === undefined && drop.thinking === undefined ? {} : { thinking: keep.thinking ?? drop.thinking },
+    ...thinking === undefined ? {} : { thinking },
   }
   if (keep.contextWindowKnown !== true) delete merged.contextWindowKnown
   return merged
+}
+
+/** 同一模型在两份目录里一份带声明、一份不带时，声明档位优先于无声明记录。 */
+function pickThinking(
+  a: DevecoModelThinking | undefined,
+  b: DevecoModelThinking | undefined,
+): DevecoModelThinking | undefined {
+  if (a?.declared === true) return a
+  if (b?.declared === true) return b
+  return a ?? b
 }
 
 function richerThan(a: DevecoModelInfo, b: DevecoModelInfo): boolean {

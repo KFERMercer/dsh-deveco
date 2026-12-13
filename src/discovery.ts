@@ -32,8 +32,10 @@ import {
   FIXED_THINKING,
   HIDDEN_MODELS,
   mergeModelLists,
+  THINKING_OFF_LEVEL,
   type DevecoModelInfo,
   type DevecoCatalog,
+  type DevecoModelThinking,
 } from './catalog.ts'
 import type { DevecoAccountStore } from './auth.ts'
 
@@ -44,6 +46,7 @@ export interface ModelConfigEntry {
   context_window?: unknown
   output?: unknown
   tool_call_mode?: unknown
+  reasoning_effort?: unknown
 }
 
 /** 一个 `inner_models[]` 分组。 */
@@ -128,6 +131,49 @@ export function expandSuspiciousCount(value: number | undefined, floor: number):
   return value < floor ? value * 1024 : value
 }
 
+/**
+ * 解析上游声明的思考档位（`model_configs[].reasoning_effort`）。
+ *
+ * 两种形状都认：JSON 文本 `{"level":["low","high","max"],"default":"high"}` 与旧的纯数组。
+ * 解析不出可用档位就返回 undefined，由调用方走本地固定档位（默认选 Default，其余档位不变）。声明带 `none` 时把它拆成
+ * offLevel（可选档位不收录）；声明里没有 `none` 就不给 Off，避免发一个未声明的关闭值。
+ * 声明里的 default 不在档位表中时丢弃，不猜。
+ */
+export function parseDeclaredThinking(value: unknown): DevecoModelThinking | undefined {
+  let candidate: unknown = value
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim()
+    if (trimmed === '') return undefined
+    try {
+      candidate = JSON.parse(trimmed) as unknown
+    } catch {
+      return undefined
+    }
+  }
+  let rawLevels: unknown
+  let rawDefault: unknown
+  if (Array.isArray(candidate)) {
+    rawLevels = candidate
+  } else if (typedObject(candidate) !== undefined) {
+    const obj = candidate as { level?: unknown; levels?: unknown; default?: unknown }
+    rawLevels = obj.level ?? obj.levels
+    rawDefault = obj.default
+  } else {
+    return undefined
+  }
+  const declared = [...new Set(stringList(rawLevels).map(level => level.toLowerCase()))]
+  const offLevel = declared.includes('none') ? THINKING_OFF_LEVEL : undefined
+  const levels = declared.filter(level => level !== 'none' && level !== 'off')
+  if (levels.length === 0) return undefined
+  const defaultLevel = typeof rawDefault === 'string' ? rawDefault.trim().toLowerCase() : undefined
+  return {
+    levels,
+    ...defaultLevel !== undefined && levels.includes(defaultLevel) ? { default: defaultLevel } : {},
+    ...offLevel !== undefined ? { offLevel } : {},
+    declared: true,
+  }
+}
+
 /** 一条 `model_configs` 条目 → 目录项；无法识别时 undefined。 */
 export function toModelInfo(entry: ModelConfigEntry): DevecoModelInfo | undefined {
   const wireId = typeof entry.model_id === 'string' ? entry.model_id.trim() : ''
@@ -135,6 +181,7 @@ export function toModelInfo(entry: ModelConfigEntry): DevecoModelInfo | undefine
   const windows = expandSuspiciousCount(parseTokenCount(entry.context_window), SUSPICIOUS_SMALL_WINDOW)
   const maxTokens = expandSuspiciousCount(parseTokenCount(entry.output), SUSPICIOUS_SMALL_OUTPUT)
   const modalities = stringList(entry.input_modalities).filter(item => ALLOWED_MODALITIES.has(item))
+  const declaredThinking = parseDeclaredThinking(entry.reasoning_effort)
   const info: DevecoModelInfo = {
     id: exposedModelId(wireId),
     wireId,
@@ -142,9 +189,10 @@ export function toModelInfo(entry: ModelConfigEntry): DevecoModelInfo | undefine
     contextWindow: windows ?? 0,
     maxTokens: maxTokens ?? 0,
     supportsImages: modalities.includes('image'),
-    // 档位不随上游模型声明变化：所有模型统一 low/medium/high/max + Off。
+    // 档位：有声明用声明；没声明用本地固定档位，默认选 Default（不发 reasoning_effort），
+    // 其余固定档位不动、保留供用户切换测试。
     reasoning: true,
-    thinking: { ...FIXED_THINKING, levels: [...FIXED_THINKING.levels] },
+    thinking: declaredThinking ?? { ...FIXED_THINKING, levels: [...FIXED_THINKING.levels] },
   }
   if (windows !== undefined) info.contextWindowKnown = true
   if (entry.tool_call_mode === 'tool_calls') info.toolCall = true
