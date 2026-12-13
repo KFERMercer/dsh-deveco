@@ -2,7 +2,8 @@
 
 这份文档记录插件依赖的上游事实，以及每个事实的出处。
 
-事实来自两个可用实现：`opencode-deveco`，和 `deveco-code` 的 `packages/opencode` 插件。
+事实来自两个可用实现：[deveco-code](https://github.com/WenYin-Community/deveco-code-linux) 的 `packages/opencode` 插件（持续同步官方 `develop` 的公开镜像），和 [opencode-deveco](https://github.com/wenyinos/opencode-deveco)。
+最近一轮回移（backport）日期：2026-12-13（UTC），对应本地提交 `14ef27d..bd2963c`。
 文档还和这两个仓库记录的线上响应做过交叉核对。
 
 `src/config.ts` 是字面值的唯一出处。改路径或请求头时只改那里。
@@ -143,9 +144,6 @@
    本轮有图片时改路由到视觉模型，并删掉 `tools` 和 `tool_choice`。
    视觉模型只会把工具调用当文本输出，不发结构化调用。
    只有历史记录里有图片时，原地把图片换成 `[图片]`，保持当前模型。
-
-GLM-5.1 和 GLM-5.3 在这个渠道的声明是 170,000 上下文、32,000 输出。
-这个数低于智谱公版的规格。
 
 `deepseek-v4-flash` 曾能绕过目录直接调用。
 2026-11-20 起它返回 `403 Invalid model`。插件已不再暴露这个模型。
@@ -338,10 +336,13 @@ not_deployed 时才发窗口请求。窗口只作兜底。界面不同时显示�
   5 次都失败后，标记该账号需要重新登录，并停掉这次请求。
 - `403 ModelServiceError` 或过载：换一个账号重试。
 - `429`：队列或限流问题。换一个账号重试。
-- `400` 且报错里含 `too long`、`prompt length` 或 `maximum input length`：
+- `400`（或 `413`）且报错文本命中长度类模式（`too long`、`prompt length`、
+  `maximum input length`、`context length`、`exceeds the context window`、
+  `当前对话达到上下文容量上限`、`too many tokens` 等，清单见 `looksLikeLengthError`）：
   这是上下文超限。回复加上渠道上限提示，不要猜数值。
   提示报被请求模型自己的声明上限（如 DeepSeek 的 1M 上下文、131,072 输出）。
   拿不到该模型的声明值时只说超过渠道上限，不写数字。
+  结构化溢出（`OverLimitRequestBody`）按下条改写，不走这一条的纯文本判定。
 - 上下文超限在上游有固定形状，插件必须改写后上交：
   流式是 HTTP 200 + SSE error 帧（`error.type` 为 `OverLimitRequestBody`、`code` 为 `"400"`），
   非流式是 HTTP 400 同形错误体。文案是本地化的整句：
