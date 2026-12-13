@@ -552,6 +552,8 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
           const identity = identityFromHeaders(req.headers as Record<string, string | string[] | undefined>, prepared)
           const project = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-deveco-project')
           const parent = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-deveco-parent-session')
+          const agent = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-deveco-agent')
+          const language = headerValue(req.headers as Record<string, string | string[] | undefined>, 'x-opencode-language')
 
           let resolved = await store.resolve(accountId)
           if (resolved === undefined) {
@@ -582,6 +584,8 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
             const requestHeaders = buildChatHeaders(resolved.accessToken, identity, {
               ...project === undefined ? {} : { project },
               ...parent === undefined ? {} : { parentSession: parent },
+              ...agent === undefined ? {} : { agent },
+              ...language === undefined ? {} : { language },
             })
             try {
               // 聊天请求一秒一次：等到下一个名额再发。

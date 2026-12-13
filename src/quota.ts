@@ -16,6 +16,7 @@ import {
   CONTROL_TIMEOUT_MS,
   DEVECO_CREDIT_QUERY_URL,
   DEVECO_QUERY_USAGE_QUOTA_URL,
+  devecoLanguage,
   envNumber,
 } from './config.ts'
 
@@ -296,7 +297,7 @@ async function requestCredits(accessToken: string, signal?: AbortSignal): Promis
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json;charset=UTF-8',
-        lang: 'en',
+        lang: devecoLanguage(),
       },
       signal: controller.signal,
     })
@@ -357,7 +358,7 @@ export async function fetchQuotaWindows(
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
         'Chat-Id': randomUUID().replace(/-/g, ''),
-        lang: 'en',
+        lang: devecoLanguage(),
       },
       body: '{}',
       signal: controller.signal,

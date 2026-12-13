@@ -9,6 +9,7 @@
  * @module dsh-deveco/config
  */
 
+import { createHash } from 'node:crypto'
 import { DEVECO_VERSION } from './version.ts'
 
 /** 上游站点根。仅中国站可用（登录回调的 `siteId` 必须是 `1`）。 */
@@ -116,6 +117,51 @@ export const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) App
 
 /** 聊天请求里的客户端标识：`deveco-code@<version>`。 */
 export const DEVECO_CLIENT_TAG = `deveco-code@${DEVECO_VERSION}`
+
+/** 聊天与释放排队槽位用的 UA，对齐官方 CLI 的 `deveco/<version>`（TLS 抓包实测，见 PROTOCOL 第 3 节）。 */
+export const DEVECO_USER_AGENT = `deveco/${DEVECO_VERSION}`
+
+export type ClientLanguage = 'cn' | 'en'
+
+/**
+ * 把客户端语言归一化到网关的两种取值：`zh*` 与 `cn` → `cn`，其余（含缺省）→ `en`。
+ * 官方客户端的契约即如此（deveco-code `client-language.ts`、wenyinos v1.5.3）。
+ */
+export function normalizeClientLanguage(value: string | undefined): ClientLanguage {
+  const tag = value?.toLowerCase().trim()
+  if (!tag) return 'en'
+  return tag === 'cn' || tag.startsWith('zh') ? 'cn' : 'en'
+}
+
+/**
+ * 当前生效的网关语言：显式传入的客户端语言优先，其次环境变量 `DEVECO_LANG`，缺省 `en`。
+ * DSH 的 pi-ai 链路不发语言头，所以这条主要靠环境变量给中文账号开 `cn`。
+ */
+export function devecoLanguage(value?: string): ClientLanguage {
+  return normalizeClientLanguage(value ?? process.env.DEVECO_LANG)
+}
+
+/**
+ * 网关项目 id：官方 CLI 发 40 位十六进制。代理不知道客户端的工作区 id，
+ * 就用进程工作目录的 SHA1 派生稳定值；`DEVECO_PROJECT_ID` 可覆盖。
+ */
+export function defaultProjectId(seed: string = process.cwd()): string {
+  const configured = process.env.DEVECO_PROJECT_ID?.trim()
+  if (configured) return configured
+  return createHash('sha1').update(seed).digest('hex')
+}
+
+/**
+ * agent 名的头安全编码：先解码再编码，保证已编码的值不会被双重编码。
+ * 自定义 agent 名可能含非 ASCII，网关按此约定解码（deveco-code `request.ts`）。
+ */
+export function encodeAgentName(value: string): string {
+  try {
+    return encodeURIComponent(decodeURIComponent(value))
+  } catch {
+    return encodeURIComponent(value)
+  }
+}
 
 /**
  * 目录请求的 `pluginVersion`（`CLI.<version>`）：官方客户端用的形式。

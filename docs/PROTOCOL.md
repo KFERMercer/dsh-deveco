@@ -59,15 +59,16 @@
 |---|---|
 | `Authorization` | `Bearer <accessToken>` |
 | `Content-Type` | `application/json` |
-| `lang` | `en`（固定值） |
+| `lang` | `cn` 或 `en`。`zh*` 与 `cn` 都归一化成 `cn`，其余缺省 `en` |
 | `Chat-Id` | 32 位十六进制，每个会话稳定不变 |
-| `Session-Id` | 会话键，最长 32 个字符 |
+| `Session-Id` | `ses_` 前缀共 28 个字符，由会话键哈希派生；客户端已给 `ses_` 形态时原样透传 |
 | `x-deveco-session` | 和 `Session-Id` 相同 |
-| `x-deveco-task` | 每轮新生成 32 位十六进制，必须和同轮的 `exitSessionQueue` 调用一致 |
+| `x-deveco-task` | 每轮新生成 `msg_` 前缀 id，必须和同轮的 `exitSessionQueue` 调用一致；客户端给了就透传 |
 | `x-deveco-client` | `deveco-code@<plugin version>` |
-| `x-deveco-project`、`x-deveco-parent-session` | 透传，可选 |
-| `User-Agent` | 桌面版 Chrome 的 UA |
-| `accept-language` | `zh-CN` |
+| `x-deveco-project` | 40 位十六进制。入站头优先；其次环境变量 `DEVECO_PROJECT_ID`；都没有时取工作目录的 SHA1 |
+| `x-deveco-agent` | 请求类型。缺省 `build`；客户端值只做一次百分号编码（先解码再编码，不双重编码） |
+| `x-deveco-parent-session` | 透传，可选 |
+| `User-Agent` | `deveco/<version>`，和官方 CLI 一致；`accept-language` 不发 |
 | `X-DevEco-Improvement-Enabled` | 仅当用户同意加入改进计划时发 `"true"` |
 
 会话键取第一个用户消息的哈希，不取 `messages[0]`。
@@ -79,11 +80,16 @@
 `Session-Id` 超过 32 个字符会被直接拒绝。报错原文是
 `SSE request header Session-Id is too long`。
 
-插件把上游给的 ID 规范化。UUID 去掉连字符，36 个字符变成 32 个。
-更长的字符串取 `sha256().slice(0, 32)`，结果稳定可复现。
+会话标识的形态对齐官方 CLI（wenyinos v1.5.2 对官方 CLI 做 TLS 抓包核对得出）：
+`Session-Id` 用 `ses_` 前缀、`x-deveco-task` 用 `msg_` 前缀，旧的 32 位十六进制
+形态网关当前也接受。客户端给的标识先过一遍规范化：UUID 去掉连字符，
+超长字符串取 `sha256()` 截断（会话键取 24 位十六进制填在 `ses_` 后面），
+结果稳定可复现。`lang` 由客户端语言头归一化；DSH 的 pi-ai 链路不带语言头，
+缺省用环境变量 `DEVECO_LANG`，再缺省就是 `en`。
 
 服务端按 `(Session-Id, Chat-Id)` 保存排队状态。每轮结束都要调 `exitSessionQueue`。
 成功、报错、中止都要调。释放调用有 3 秒硬上限，它卡住时不能拖住本地队列。
+这个调用同样带官方形态的 `User-Agent`，session 与 task 头必须和本轮推理一致。
 
 ## 4. 请求体规则
 

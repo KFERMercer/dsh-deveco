@@ -14,14 +14,17 @@
  * @module dsh-deveco/upstream
  */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
-  BROWSER_USER_AGENT,
   DEVECO_API_BASE,
   DEVECO_CLIENT_TAG,
   DEVECO_EXIT_QUEUE_URL,
+  DEVECO_USER_AGENT,
   EXIT_QUEUE_GRACE_MS,
   EXIT_QUEUE_TIMEOUT_MS,
+  defaultProjectId,
+  devecoLanguage,
+  encodeAgentName,
 } from './config.ts'
 import { creditErrorPreset } from './quota.ts'
 
@@ -48,6 +51,20 @@ export function normalizeAffinityId(value: string): string {
   if (UUID_PATTERN.test(trimmed)) return trimmed.replace(/-/g, '').toLowerCase()
   if (trimmed.length <= 32) return trimmed
   return createHash('sha256').update(trimmed).digest('hex').slice(0, 32)
+}
+
+/**
+ * 官方 session id 形如 `ses_<base62>`（总长 28）。客户端已给这种形态就原样用；
+ * 否则用其哈希派生，后缀取 24 位十六进制，保证 ≤32 且同一会话键稳定不变。
+ */
+export function upstreamSessionId(value: string): string {
+  if (value.startsWith('ses_') && value.length <= 32) return value
+  return `ses_${createHash('sha256').update(value).digest('hex').slice(0, 24)}`
+}
+
+/** 官方 task id 形如 `msg_<base62>`；随机 13 字节的十六进制正好填满同样长度。 */
+export function newUpstreamTaskId(): string {
+  return `msg_${randomBytes(13).toString('hex')}`
 }
 
 /**
@@ -112,13 +129,13 @@ export function identityFromHeaders(
   }
   const explicit = pick('x-deveco-session') ?? pick('x-session-affinity') ?? pick('x-session-id')
   const sessionId = explicit !== undefined
-    ? normalizeAffinityId(explicit)
-    : conversationKey(body)
+    ? upstreamSessionId(normalizeAffinityId(explicit))
+    : upstreamSessionId(conversationKey(body))
   const taskHeader = pick('x-deveco-task')
   return {
     sessionId,
     chatId: chatIdFor(sessionId),
-    taskId: taskHeader !== undefined ? normalizeAffinityId(taskHeader) : newId32(),
+    taskId: taskHeader !== undefined ? normalizeAffinityId(taskHeader) : newUpstreamTaskId(),
   }
 }
 
@@ -126,22 +143,22 @@ export function identityFromHeaders(
 export function buildChatHeaders(
   accessToken: string,
   identity: RequestIdentity,
-  extra: { project?: string; parentSession?: string } = {},
+  extra: { project?: string; parentSession?: string; agent?: string; language?: string } = {},
 ): Record<string, string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
-    lang: 'en',
+    lang: devecoLanguage(extra.language),
     'Chat-Id': identity.chatId,
     'Session-Id': identity.sessionId,
     'x-deveco-session': identity.sessionId,
     'x-deveco-task': identity.taskId,
     'x-deveco-client': DEVECO_CLIENT_TAG,
-    'User-Agent': BROWSER_USER_AGENT,
-    'accept-language': 'zh-CN',
+    'x-deveco-project': extra.project !== undefined && extra.project !== '' ? extra.project : defaultProjectId(),
+    'x-deveco-agent': encodeAgentName(extra.agent ?? 'build'),
+    'User-Agent': DEVECO_USER_AGENT,
     'X-DevEco-Improvement-Enabled': process.env.DEVECO_TOOL_IMPROVEMENT === '1' ? 'true' : 'false',
   }
-  if (extra.project !== undefined && extra.project !== '') headers['x-deveco-project'] = extra.project
   if (extra.parentSession !== undefined && extra.parentSession !== '') {
     headers['x-deveco-parent-session'] = normalizeAffinityId(extra.parentSession)
   }
@@ -176,6 +193,7 @@ export async function exitSessionQueue(
           'Chat-Id': identity.chatId,
           'x-deveco-session': identity.sessionId,
           'x-deveco-task': identity.taskId,
+          'User-Agent': DEVECO_USER_AGENT,
           Authorization: `Bearer ${accessToken}`,
         },
         signal: AbortSignal.timeout(EXIT_QUEUE_TIMEOUT_MS),

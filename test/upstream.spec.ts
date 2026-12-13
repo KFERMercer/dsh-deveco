@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { defaultProjectId, devecoLanguage, encodeAgentName } from '../src/config.ts'
 import {
   buildChatHeaders,
   chatUrl,
@@ -14,6 +15,7 @@ import {
   firstFrameErrorInfo,
   isContextOverflowPayload,
   identityFromHeaders,
+  newUpstreamTaskId,
   normalizeContextOverflowPayload,
   normalizeAffinityId,
   readErrorText,
@@ -21,6 +23,7 @@ import {
   rewriteContextOverflowBody,
   rewriteContextOverflowSseLine,
   streamAuthError,
+  upstreamSessionId,
   usageFromJson,
   usageFromSseLine,
 } from '../src/upstream.ts'
@@ -80,16 +83,18 @@ describe('conversationKey', () => {
 describe('identityFromHeaders', () => {
   it('honours an explicit session header', () => {
     resetChatIdCache()
-    const identity = identityFromHeaders({ 'x-deveco-session': 'sess-1' }, { messages: [] })
-    expect(identity.sessionId).toBe('sess-1')
+    const identity = identityFromHeaders({ 'x-deveco-session': 'ses_abc123' }, { messages: [] })
+    expect(identity.sessionId).toBe('ses_abc123')
     expect(identity.chatId).toHaveLength(32)
-    expect(identity.taskId).toHaveLength(32)
+    expect(identity.taskId).toMatch(/^msg_[0-9a-f]{26}$/)
   })
 
   it('keeps the chat id stable per session and refreshes the task id per call', () => {
     resetChatIdCache()
     const first = identityFromHeaders({ 'x-session-id': 'same' }, { messages: [] })
     const second = identityFromHeaders({ 'x-session-id': 'same' }, { messages: [] })
+    expect(first.sessionId).toMatch(/^ses_[0-9a-f]{24}$/)
+    expect(second.sessionId).toBe(first.sessionId)
     expect(second.chatId).toBe(first.chatId)
     expect(second.taskId).not.toBe(first.taskId)
   })
@@ -97,7 +102,16 @@ describe('identityFromHeaders', () => {
   it('prefers x-deveco-session over x-session-id', () => {
     resetChatIdCache()
     const identity = identityFromHeaders({ 'x-deveco-session': 'a', 'x-session-id': 'b' }, { messages: [] })
-    expect(identity.sessionId).toBe('a')
+    expect(identity.sessionId).toBe(upstreamSessionId('a'))
+    expect(identity.sessionId).not.toBe(upstreamSessionId('b'))
+  })
+
+  it('keeps a client-supplied task id, minting msg_ ids otherwise', () => {
+    resetChatIdCache()
+    const kept = identityFromHeaders({ 'x-deveco-task': 'msg_abc123' }, { messages: [] })
+    expect(kept.taskId).toBe('msg_abc123')
+    expect(newUpstreamTaskId()).toMatch(/^msg_[0-9a-f]{26}$/)
+    expect(newUpstreamTaskId()).not.toBe(newUpstreamTaskId())
   })
 })
 
@@ -105,16 +119,26 @@ describe('buildChatHeaders', () => {
   const identity = { sessionId: 's', chatId: 'c', taskId: 't' }
 
   it('sends every header the upstream requires', () => {
-    const headers = buildChatHeaders('token', identity)
-    expect(headers.Authorization).toBe('Bearer token')
-    expect(headers.lang).toBe('en')
-    expect(headers['Session-Id']).toBe('s')
-    expect(headers['Chat-Id']).toBe('c')
-    expect(headers['x-deveco-session']).toBe('s')
-    expect(headers['x-deveco-task']).toBe('t')
-    expect(headers['x-deveco-client']).toMatch(/^deveco-code@/)
-    expect(headers['X-DevEco-Improvement-Enabled']).toBe('false')
-    expect(headers['accept-language']).toBe('zh-CN')
+    const saved = process.env.DEVECO_LANG
+    delete process.env.DEVECO_LANG
+    try {
+      const headers = buildChatHeaders('token', identity)
+      expect(headers.Authorization).toBe('Bearer token')
+      expect(headers.lang).toBe('en')
+      expect(headers['Session-Id']).toBe('s')
+      expect(headers['Chat-Id']).toBe('c')
+      expect(headers['x-deveco-session']).toBe('s')
+      expect(headers['x-deveco-task']).toBe('t')
+      expect(headers['x-deveco-client']).toMatch(/^deveco-code@/)
+      expect(headers['User-Agent']).toMatch(/^deveco\//)
+      expect(headers['accept-language']).toBeUndefined()
+      expect(headers['x-deveco-project']).toMatch(/^[0-9a-f]{40}$/)
+      expect(headers['x-deveco-agent']).toBe('build')
+      expect(headers['X-DevEco-Improvement-Enabled']).toBe('false')
+    } finally {
+      if (saved === undefined) delete process.env.DEVECO_LANG
+      else process.env.DEVECO_LANG = saved
+    }
   })
 
   it('passes through optional affinity headers', () => {
@@ -124,6 +148,59 @@ describe('buildChatHeaders', () => {
     })
     expect(headers['x-deveco-project']).toBe('proj')
     expect(headers['x-deveco-parent-session']).toBe('123e4567e89b12d3a456426614174000')
+  })
+
+  it('normalizes the client language and encodes the agent name exactly once', () => {
+    const zh = buildChatHeaders('token', identity, { language: 'zh-CN', agent: '中文 agent' })
+    expect(zh.lang).toBe('cn')
+    expect(zh['x-deveco-agent']).toBe(encodeURIComponent('中文 agent'))
+    const already = buildChatHeaders('token', identity, { language: 'en-US', agent: '%E4%B8%AD%E6%96%87' })
+    expect(already.lang).toBe('en')
+    expect(already['x-deveco-agent']).toBe('%E4%B8%AD%E6%96%87')
+    expect(buildChatHeaders('token', identity, { language: 'fr' }).lang).toBe('en')
+  })
+})
+
+describe('header helpers', () => {
+  it('derives ses_ ids stably and passes official ones through', () => {
+    expect(upstreamSessionId('ses_abc')).toBe('ses_abc')
+    expect(upstreamSessionId('whatever')).toMatch(/^ses_[0-9a-f]{24}$/)
+    expect(upstreamSessionId('whatever')).toBe(upstreamSessionId('whatever'))
+    expect(upstreamSessionId('x'.repeat(80))).toHaveLength(28)
+  })
+
+  it('reads the language from DEVECO_LANG when no client language is given', () => {
+    const saved = process.env.DEVECO_LANG
+    process.env.DEVECO_LANG = 'zh-Hans'
+    try {
+      expect(devecoLanguage()).toBe('cn')
+      expect(devecoLanguage('en')).toBe('en')
+    } finally {
+      if (saved === undefined) delete process.env.DEVECO_LANG
+      else process.env.DEVECO_LANG = saved
+    }
+  })
+
+  it('derives the project id from the seed unless overridden', () => {
+    expect(defaultProjectId('/some/workdir')).toMatch(/^[0-9a-f]{40}$/)
+    expect(defaultProjectId('/some/workdir')).toBe(defaultProjectId('/some/workdir'))
+    const saved = process.env.DEVECO_PROJECT_ID
+    process.env.DEVECO_PROJECT_ID = 'preset-project'
+    try {
+      expect(defaultProjectId()).toBe('preset-project')
+      // 入站 project 头优先于环境变量（buildChatHeaders 的取舍）。
+      expect(buildChatHeaders('token', { sessionId: 's', chatId: 'c', taskId: 't' })['x-deveco-project'])
+        .toBe('preset-project')
+    } finally {
+      if (saved === undefined) delete process.env.DEVECO_PROJECT_ID
+      else process.env.DEVECO_PROJECT_ID = saved
+    }
+  })
+
+  it('encodes agent names without double-encoding', () => {
+    expect(encodeAgentName('build')).toBe('build')
+    expect(encodeAgentName('%E4%B8%AD')).toBe('%E4%B8%AD')
+    expect(encodeAgentName('%')).toBe('%25')
   })
 })
 
@@ -456,9 +533,11 @@ describe('streamAuthError', () => {
 describe('exitSessionQueue', () => {
   it('posts once and never throws when the upstream fails', async () => {
     const calls: string[] = []
+    const seenHeaders: Record<string, string>[] = []
     const original = globalThis.fetch
-    globalThis.fetch = (async (input: string | URL | Request) => {
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       calls.push(String(input))
+      seenHeaders.push((init?.headers ?? {}) as Record<string, string>)
       throw new Error('offline')
     }) as typeof fetch
     try {
@@ -466,6 +545,8 @@ describe('exitSessionQueue', () => {
         .resolves.toBeUndefined()
       expect(calls.length).toBeGreaterThan(0)
       expect(calls[0]).toContain('exitSessionQueue?modelId=GLM-5.1')
+      expect(seenHeaders[0]?.['User-Agent']).toMatch(/^deveco\//)
+      expect(seenHeaders[0]?.['x-deveco-task']).toBe('t')
     } finally {
       globalThis.fetch = original
     }

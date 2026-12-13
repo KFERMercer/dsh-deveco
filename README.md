@@ -103,6 +103,8 @@ DevEco 有额度查询接口。插件逐账号查询。优先查 credit 余额
 
 - `DEVECO_VISION_MODEL`：视觉模型 id。
 - `DEVECO_TOOL_IMPROVEMENT=1`：上报开关。
+- `DEVECO_LANG`：发给上游的语言（`cn` 或 `en`）。聊天、credit 查询和用量窗口共用。DSH 链路不带语言头，默认 `en`。
+- `DEVECO_PROJECT_ID`：发给上游的项目 id。缺省取进程工作目录的 SHA1（40 位十六进制）；入站的 `x-deveco-project` 头优先于它。
 - `DEVECO_MAX_CONCURRENCY`、`DEVECO_MAX_QUEUE`、`DEVECO_QUEUE_COOLDOWN_MS`：并发与排队参数。
 - `UPSTREAM_IDLE_TIMEOUT_MS`：上游空闲超时。
 - `DEVECO_UPSTREAM_MIN_INTERVAL_MS`：聊天请求的最小间隔，单位毫秒。默认 `1000`，两次聊天至少隔 1 秒。设为 `0` 关闭。只管聊天请求，含失败重试。等名额时排队等，不拒绝请求。释放排队槽位不受影响，它要及时发出。模型目录、令牌续期、令牌校验和登录换令牌也不受影响。
