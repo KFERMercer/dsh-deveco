@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.4
+
+- **模型目录完全由上游驱动**：启动与每小时从 `codeGenie/modelConfig` 逐号拉取，并把两种
+  `pluginVersion` 变体返回的目录取并集。目录里没有的模型不会出现在选择器里。
+- **思考档位改用上游声明**：声明了档位和默认值的模型按声明提供（GLM-5.3 与
+  DeepSeek-V4.1-Flash 都是 `Low / High / Max`），没声明的模型继续用本地固定档位与 Default。
+- **请求头对齐官方 CLI**：`User-Agent` 为 `deveco/<版本>`，`Session-Id` 用 `ses_` 前缀，
+  `x-deveco-task` 用 `msg_` 前缀，并带上 `x-deveco-project` 与 `x-deveco-agent`。
+- **额度直接查上游**：新增 credit 余额查询（`codeGenie/credit/query`），未部署或未启用时
+  回退 `queryUsageQuota` 的小时/周/月窗口；卡片按账号显示上游余额，「刷新额度」不再
+  探测模型目录。
+- **上下文溢出可自动压缩**：上游的 `OverLimitRequestBody` 改写成 `context_length_exceeded`
+  （流式逐行改写，非流式改写错误体），客户端据此压缩而不是直接报错。
+- **输出上限按模型**：`max_tokens` 取模型声明的输出上限，不再让所有模型共用同一个值。
+- **聊天请求节流**：全局任意两次聊天请求至少间隔 1 秒，减少撞上游限流。
+- **实名门禁**：分发前复验存档里「未实名」的账号；确认未实名或查不到时跳过该账号并
+  给出对应提示，不再让请求白跑一次上游。
+- **界面调整**：登录卡片直接显示华为登录链接；去掉写死的模型副标题；移除对话输入框
+  下方的 DevEco 状态行与 `showDock` 配置项（**不兼容**）。
+- **部署脚本**：链接检测只比路径最后一层，`~/.dsh` 本身是符号链接时不再误判成 junction。
+
 ## 0.1.3
 
 - **思考强度按模型给**：DeepSeek V4.1 Flash 显示 `Low / High / Max`，GLM-5.2 显示
