@@ -18,6 +18,8 @@
 | `tempToken` 换 `jwtToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/temptoken/check?tempToken=…&site=CN&version=1.0.0&appid=1008` |
 | 校验 `jwtToken`、续期、签发 `accessToken` | GET | `https://cn.devecostudio.huawei.com/authrouter/auth/api/jwToken/check`（请求头 `refresh`、`jwtToken`） |
 | 模型目录 | GET | `https://cn.devecostudio.huawei.com/codeGenie/modelConfig?localVersion=0&pluginVersion=CLI.<version>` |
+| credit 余额 | POST | `https://cn.devecostudio.huawei.com/codeGenie/credit/query`（无请求体） |
+| 用量窗口（legacy 回退） | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/queryUsageQuota`（body `"{}"`） |
 | 聊天（流式） | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/chat/completions` |
 | 聊天（非流式） | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/maas/v2/no-stream/chat/completions` |
 | 释放服务端排队槽位 | POST | `https://cn.devecostudio.huawei.com/sse/codeGenie/exitSessionQueue?modelId=<id>` |
@@ -237,40 +239,84 @@ GLM-5.1 和 GLM-5.3 在这个渠道的声明是 170,000 上下文、32,000 输�
 `GLM-5.1` 的同名映射保留着。它现在不在任何一份目录里，老会话仍认这个名字。
 其他模型不改名，原样透传。
 
-## 6. 没有签到、积分或额度接口
+## 6. 额度查询与签到
 
-两个参考实现里搜过这些关键词，全部搜不到对应接口：
+没有签到、积分或领取接口。没有接口能领出额度。协议里唯一的 sign 是 TMS
+服务上的法律协议签名 `as.user.sign`。所以插件里的签到只做每日体检：
+逐账号拉一次模型目录，证明凭证还活着。结果记进台账，算连续天数。
+不要把签到改成“领取奖励”按钮。
 
-`checkin`、`sign-in`、`daily`、`welfare`、`credit`、`quota`、`balance`、`points`、积分、签到、领取。
+额度查询有两个接口，定义在 deveco-code 的
+`packages/opencode/src/stats/stats.ts`。
 
-协议里唯一的 “sign” 是 TMS 服务上的法律协议签名 `as.user.sign`。它和每日奖励无关。
+### credit 余额
 
-完整接口清单只有这些：登录页、`temptoken/check`、`jwToken/check`、
-`codeGenie/modelConfig`、两个聊天路径、`exitSessionQueue`、
-`codeGenie/bigSearch`、`codeGenie/cli/trace/upload` 和两个落地页。
-没有一个接口返回剩余额度。上游也没有查询余额的接口。
+```
+POST /codeGenie/credit/query
+Authorization: Bearer <accessToken>，lang: cn|en，Content-Type: application/json;charset=UTF-8，无请求体
 
-免费额度每天重置。按用户实测（2026-10）是每天本地时间 08:00，不是零点。
-上游改了重置时刻，插件要跟得上。所以重置小时做成可配置项 `DEVECO_QUOTA_RESET_HOUR`。
-没有可领取的东西。
+200 → { "code": 200, "message": "success",
+        "data": { "availableCredit": "12.30", "totalUsedCredit": "5.66",
+                  "totalGrantedCredit": "18.00", "asOf": "…", "accountType": "INDIVIDUAL" } }
+```
 
-所以插件里的签到只做每日体检：
-它每天逐账号拉一次模型目录。能拉通就证明凭证还活着。
-结果记进台账，连续天数接着算。凭证被拒时直接标记“需要重新登录”。
+金额是字符串数字，展示精度 2。结算状态（与官方 `parseCredits` 一致）：
 
-### 哪些额度信息能拿到
-
-| 能拿到的信息 | 来源 | 用途 |
+| 情形 | 状态 | 含义 |
 |---|---|---|
-| 本插件发出的 token 数 | 响应里的 `usage` | 本机窗口账本，只记这台机器 |
-| 额度用尽 | `403` 且 `error.type` 是 `"UserRateLimit"`、响应体里的 `FreeUsageLimitError`、或 `429` | 按账号标记，窗口滚动后清除 |
-| 额度重置时刻 | 本地时间 08:00，实测值 | 卡片上显示的额度窗口 |
+| HTTP 404/501，或 `401` + `code: 124002` | `not_deployed` | 路由未部署形态；回退用量窗口 |
+| `code: 409`（HTTP 为 200） | `disabled` | CreditDisabled，权益开关关；回退用量窗口 |
+| HTTP 403（准入失败） | `ok`，余额 0 | 准入失败时结算为余额 0 |
+| `code: 401` 或 `errorCode: 4016/5002` | `unauthenticated` | 需要重新登录 |
+| 其他非 200 / `code≠200` / 无余额字段 | `unavailable` | 暂不可用，文案保留云端 `message` |
 
-不要编造“还剩多少”这个数字，因为没有来源能算出它。
-`403 ModelServiceError` 和 `Full inference timed out` 不要当成额度用尽。
-那表示服务端过载，这个账号的额度没有用尽。
+已结算结果（ok/not_deployed/disabled）缓存 30 秒。缓存按 token 区分。
+同一 token 的并发查询只发一次。unauthenticated 和 unavailable 不缓存。
+下一次查询必须重新发送。
 
-没有接口能支撑领取动作，不要把签到改成“领取奖励”按钮。
+### 用量窗口（legacy 回退）
+
+```
+POST /sse/codeGenie/queryUsageQuota，body "{}"
+Authorization: Bearer <accessToken>，Chat-Id: 32 位十六进制，lang: cn|en
+
+→ { "data": { "userHourly": {…}, "userWeekly": {…}, "userMonthly": {…} } }
+每窗：{ enabled, periodHours, nextResetTime, usage: { <一键>: { total, used, remaining } } }
+```
+
+回退顺序以官方 `fetchQuota` 为准。credit 返回 ok、unavailable 或
+unauthenticated 时，只用 credit 结果，不发窗口请求。只有 disabled 或
+not_deployed 时才发窗口请求。窗口只作兜底。界面不同时显示两套数字。
+
+### 聊天路径的 credit 错误
+
+由 `error.type` 决定重试语义（deveco-code `provider/error.ts`），文案可缺省：
+
+| type | 语义 |
+|---|---|
+| `CreditInsufficient` | credits exhausted，不重试，停号 |
+| `CreditAccountNotFound` / `CreditAccountUnavailable` | AI credits unavailable，不重试，停号 |
+| `CreditServiceUnavailable` | AI credit service unavailable，可重试 |
+
+文案侧的契约标记是 `insufficient_credit`、`CreditExhausted` 和
+`credits exhausted`。大小写和分隔符不敏感。纯中文文案（如“积分已耗尽”）
+没有标记时，官方判为不匹配。无标记文案可能是其他系统的错误回显。
+不能据此判定额度用尽。
+
+### 本地处理
+
+- 插件逐账号查询。credit 有余额时清除“额度用尽”标记。余额为 0 时标记用尽。
+  窗口 `remaining` 为 0 时也标记，并用窗口的 `nextResetTime` 作恢复时刻。
+- 两个接口都拿不到数字时，回退本地账本。本地窗口按重置整点划分，
+  默认每日 08:00（用户 2026-10 实测，可用 `DEVECO_QUOTA_RESET_HOUR` 配置）。
+  本地数字只记本机经手量。上游改了重置时刻时，
+  以接口返回的窗口为准。
+- `403 ModelServiceError` 和 `Full inference timed out` 表示服务端过载。
+  账号额度没有用尽。不要把它们标记为额度用尽。
+- 线上可达性尚未实测。官方代码预期，部分环境中网关会以
+  `401 + code 124002` 拒绝 credit 请求（`not_deployed`），请求到不了服务。
+  CN 网关是否已部署该路由，需要用真实账号验证。验证前，界面只呈现
+  接口返回的状态。
 
 ## 7. 错误处理约定
 

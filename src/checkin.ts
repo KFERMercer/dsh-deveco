@@ -2,8 +2,9 @@
  * 每日签到。
  *
  * **先说清楚上游事实**：DevEco（CodeGenie MaaS）没有任何积分/福利/领取接口，也**不需要**
- * 「领」—— 免费额度按自然日自动重置（每日 08:00 左右，实测）。opencode-deveco 与
- * deveco-code 两个仓库里都不存在签到/领取/积分/quota 端点（见 `docs/PROTOCOL.md` 第 6 节）。
+ * 「领」—— 额度按 credit 余额或用量窗口自动结算/重置（见 `docs/PROTOCOL.md` 第 6 节）。
+ * 额度查询接口是有的（credit/query 与 queryUsageQuota），但没有任何接口能「领取」出额度，
+ * 所以签到依旧不做领取动作。
  *
  * 所以这个插件里的「签到」是一件事**真能做到**的事，而不是伪造一次领取：
  *

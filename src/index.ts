@@ -33,8 +33,7 @@ import { DevecoCatalog } from './catalog.ts'
 import { refreshCatalog } from './discovery.ts'
 import { DevecoUsageTracker } from './usage.ts'
 import { DevecoCheckinLedger, runCheckin as runCheckinNow, type CheckinOutcome } from './checkin.ts'
-import { DevecoQuotaTracker, looksLikeQuotaExhausted, type QuotaRefreshResult } from './quota.ts'
-import { fetchModelConfig } from './discovery.ts'
+import { DevecoQuotaTracker, fetchAccountQuota, type QuotaWindows, type QuotaRefreshResult } from './quota.ts'
 import { createDevecoShim, type ShimStats } from './shim.ts'
 import { createDevecoAdapter, DEVECO_PROVIDER } from './adapter.ts'
 import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './settings-compat.ts'
@@ -317,18 +316,31 @@ export function apply(ctx: Context, rawConfig: Config): void {
     flushPendingRefresh(id)
   }
 
+  /** legacy 窗口里第一个已启用且 remaining 为 0 的窗口；`resetAt` 能解析时带上。 */
+  const exhaustedWindow = (windows: QuotaWindows | undefined): { resetAt?: number } | null => {
+    if (windows === undefined) return null
+    for (const window of [windows.hourly, windows.weekly, windows.monthly]) {
+      if (window !== undefined && window.enabled !== false && window.remaining === 0) {
+        const at = window.nextResetTime === undefined ? Number.NaN : Date.parse(window.nextResetTime)
+        return Number.isFinite(at) ? { resetAt: at } : {}
+      }
+    }
+    return null
+  }
+
   /**
-   * 「刷新额度」：重新探测每个账号现在还能不能用。
+   * 「刷新额度」：向每个账号查一次真实额度（credit 余额，未部署/未启用时回退用量窗口）。
    *
-   * **它不是查余额** —— 上游没有余额接口（`docs/PROTOCOL.md` 第 6 节）。它能做的就是
-   * 拿一次轻量但需要鉴权的请求（`modelConfig`）去问上游「这个号现在还行吗」：
-   * 成功 → 本窗口没被额度卡住；被拒且错误像是额度/限流 → 记成「额度用尽」。
-   * 额度是否真的重置，只能靠时间和下一次请求来证明。
+   * credit 有余额就把「额度用尽」标记清掉；余额为 0 或窗口
+   * remaining 为 0 就记下用尽标记（窗口自带 nextResetTime 时一并记下恢复时刻）。
+   * 这仍然不会让额度变多 —— 它只是把上游的数字原样摆上卡片。
    */
   const refreshQuota = async (): Promise<QuotaRefreshResult> => {
     await syncPool()
     const ids = await store.dispatchIds()
     const accounts: QuotaRefreshResult['accounts'] = []
+    let creditsLive = 0
+    let windowsFallback = 0
     for (const id of ids) {
       try {
         const resolved = await store.resolve(id)
@@ -336,24 +348,48 @@ export function apply(ctx: Context, rawConfig: Config): void {
           accounts.push({ id, ok: false, models: 0, message: 'account needs sign-in', exhausted: false })
           continue
         }
-        const probe = await fetchModelConfig(resolved.accessToken).then(
-          fetched => ({ ok: true, models: fetched.models.length, message: undefined }),
-          (error: unknown) => ({
-            ok: false,
-            models: 0,
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        )
-        if (probe.ok) {
-          quota.noteOk(id)
-        } else if (probe.message !== undefined && looksLikeQuotaExhausted(0, probe.message)) {
-          quota.noteExhausted(id, probe.message)
+        const accountQuota = await fetchAccountQuota(resolved.accessToken)
+        quota.noteUpstreamQuota(id, accountQuota)
+        const { credits, windows } = accountQuota
+        let ok = false
+        let message: string | undefined
+        if (credits.status === 'ok') {
+          ok = true
+          creditsLive += 1
+          if (credits.balance !== undefined && credits.balance > 0) {
+            quota.noteOk(id)
+          } else {
+            quota.noteExhausted(id, credits.message ?? 'credits exhausted')
+          }
+          message = credits.message
+        } else if (credits.status === 'disabled' || credits.status === 'not_deployed') {
+          windowsFallback += 1
+          const exhausted = exhaustedWindow(windows)
+          if (exhausted !== null) {
+            ok = true
+            quota.noteExhausted(id, 'upstream quota window exhausted (remaining 0)', exhausted.resetAt)
+            message = credits.message
+          } else if (windows !== undefined && (windows.hourly !== undefined || windows.weekly !== undefined || windows.monthly !== undefined)) {
+            ok = true
+            quota.noteOk(id)
+            message = credits.message
+          } else if (credits.status === 'disabled') {
+            ok = true
+            quota.noteOk(id)
+            message = credits.message ?? 'credits disabled'
+          } else {
+            message = credits.message ?? 'credit quota is not deployed on this gateway and no usage windows were returned'
+          }
+        } else if (credits.status === 'unauthenticated') {
+          message = credits.message ?? 'account needs sign-in'
+        } else {
+          message = credits.message ?? 'quota query unavailable'
         }
         accounts.push({
           id,
-          ok: probe.ok,
-          models: probe.models,
-          ...probe.message === undefined ? {} : { message: probe.message },
+          ok,
+          models: 0,
+          ...message === undefined ? {} : { message },
           exhausted: quota.state(id)?.exhausted === true,
         })
       } catch (error: unknown) {
@@ -369,18 +405,20 @@ export function apply(ctx: Context, rawConfig: Config): void {
     const snapshot = quota.snapshot(ids)
     const ok = accounts.some(entry => entry.ok)
     const exhausted = accounts.filter(entry => entry.exhausted).length
+    const parts: string[] = []
+    if (creditsLive > 0) parts.push(`${creditsLive} with a live credit balance`)
+    if (windowsFallback > 0) parts.push(`${windowsFallback} fell back to usage windows`)
+    if (exhausted > 0) parts.push(`${exhausted} out of quota`)
     return {
       ok,
       probed: accounts.length,
       accounts,
       snapshot,
       message: ids.length === 0
-        ? 'no account to probe'
+        ? 'no account to query'
         : ok
-          ? (exhausted > 0
-              ? `probed ${accounts.length} account(s); ${exhausted} still marked as out of quota until ${snapshot.window.label}`
-              : `probed ${accounts.length} account(s); all usable, quota resets in ${snapshot.resetIn}`)
-          : `probe failed: ${accounts.find(entry => !entry.ok)?.message ?? 'unknown'}`,
+          ? `queried ${accounts.length} account(s)${parts.length === 0 ? '; all usable' : `; ${parts.join('; ')}`}`
+          : `quota query failed: ${accounts.find(entry => !entry.ok)?.message ?? 'unknown'}`,
     }
   }
 

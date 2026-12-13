@@ -20,6 +20,15 @@ export const DEVECO_API_BASE = `${DEVECO_BASE_URL}/sse/codeGenie/maas/v2`
 /** 动态模型目录。 */
 export const DEVECO_MODEL_CONFIG_URL = `${DEVECO_BASE_URL}/codeGenie/modelConfig`
 
+/** credit 余额查询（deveco-code 2026-12 起；未部署时回退下面的用量窗口）。 */
+export const DEVECO_CREDIT_QUERY_URL = `${DEVECO_BASE_URL}/codeGenie/credit/query`
+
+/** legacy token 用量窗口（小时/周/月），credit 未启用/未部署时的回退。 */
+export const DEVECO_QUERY_USAGE_QUOTA_URL = `${DEVECO_BASE_URL}/sse/codeGenie/queryUsageQuota`
+
+/** credit 用尽时官方客户端打开的权益页。 */
+export const DEVECO_CREDIT_BENEFITS_URL = 'https://developer.huawei.com/consumer/cn/personalcenter/myAiBenefits/overview'
+
 /** 释放服务端排队槽位。 */
 export const DEVECO_EXIT_QUEUE_URL = `${DEVECO_BASE_URL}/sse/codeGenie/exitSessionQueue`
 

@@ -28,7 +28,7 @@ import { refreshSkewForTtl, TTL_FALLBACK_MS } from './ttl.ts'
 import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 
 export type { CheckinOutcome, CheckinSnapshot } from './checkin.ts'
-export type { QuotaRefreshResult, QuotaSnapshot } from './quota.ts'
+export type { AccountQuota, QuotaRefreshResult, QuotaSnapshot, QuotaWindows } from './quota.ts'
 export type { UsageSnapshot } from './usage.ts'
 export type { ShimStats } from './shim.ts'
 

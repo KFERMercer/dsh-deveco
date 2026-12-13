@@ -57,7 +57,7 @@ src/client/*                  浏览器侧卡片和侧边栏页
 - `maxTokens` 是单次输出上限，不是上下文窗口。请求没带 `max_tokens` 时，pi-ai 直接拿它当上限。推理和正文共用这个额度，给小了会在推理中途截断。上游没给 `output` 时用 `DEVECO_OUTPUT_CEILING`（32K）。
 - 思考档位全模型统一：`FIXED_THINKING_LEVELS`（low、medium、high、max），默认 high，`offLevel` 为 `none`，定义在 `catalog.ts`。`none` 不能被 `snapEffort` 吸成 `low`。`normalizeReasoningEffort` 对 off 和 none 单独处理。
 - 签到是每日体检。上游没有领积分的接口，见 `docs/PROTOCOL.md` 第 6 节。
-- 额度没有查询接口，不要显示编造的剩余额度。
+- 额度走上游查询。优先查 credit 余额（`codeGenie/credit/query`）。未部署或未启用时，查 `queryUsageQuota` 窗口。回退顺序见 `docs/PROTOCOL.md` 第 6 节，不得调换。两个接口都拿不到数字时只显示本地用量，不显示编造的剩余额度。
 - 续期要单飞并带代际。`refreshToken` 只能用一次，并发刷新会让账号进入 stale。
 - 续期时机在取号发请求前。`accessToken()` 每次检查剩余寿命，低于 `DEVECO_REFRESH_SKEW_MINUTES`（默认 10 分钟）就先刷新再返回。不要改成过期后补救。网络失败只冷却 30 秒，不标 stale。只有上游明确拒绝（JWT 过期或 401）才算需要重新登录。
 - `accessToken` 的有效期靠 `src/ttl.ts` 学。上界样本是签发后被 401 的时间，下界样本是活得更久仍被接受的时间。提前量取 TTL/3，夹在 2 到 10 分钟。主动刷新有 5 分钟闸门（`shouldRefresh`）。401 恢复、剩余不到 60 秒、TTL 短于闸门时必须放行。闸门只能写在 `accessToken()` 里，不能写进 `refresh()`，否则 401 重试拿不到新令牌。

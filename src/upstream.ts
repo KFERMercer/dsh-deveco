@@ -23,6 +23,7 @@ import {
   EXIT_QUEUE_GRACE_MS,
   EXIT_QUEUE_TIMEOUT_MS,
 } from './config.ts'
+import { creditErrorPreset } from './quota.ts'
 
 /** 上游 API 的 origin 与前缀。 */
 const API_ORIGIN = new URL(DEVECO_API_BASE).origin
@@ -220,31 +221,58 @@ export interface UpstreamError {
 /** 提示：渠道声明的上下文上限（用户看到的必须是渠道事实，不是官方规格）。 */
 export const CONTEXT_LIMIT_HINT = 'DevEco serves GLM-5.1-DevEco / GLM-5.3-DevEco with a 170,000-token context and a 32,000-token output cap.'
 
+/** 从错误响应体文本里抠出可读的错误消息（纯函数）。 */
+export function errorMessageFromText(text: string, status: number): string {
+  if (text === '') return `HTTP ${status}`
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (isObject(parsed)) {
+      const error = parsed.error
+      if (typeof error === 'string') return error
+      if (isObject(error) && typeof error.message === 'string') return error.message
+      if (typeof parsed.message === 'string') return parsed.message
+      if (typeof parsed.msg === 'string') return parsed.msg
+    }
+  } catch {
+    // 不是 JSON：直接用原文。
+  }
+  return text.length > 600 ? `${text.slice(0, 600)}…` : text
+}
+
+/**
+ * 从错误响应体里取 `error.type`。credit 错误的归类只认 type，
+ * 文案对不上时就靠它（见 quota.ts 的 CREDIT_ERROR_PRESETS）。
+ */
+export function errorTypeFromText(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!isObject(parsed)) return undefined
+    const error = parsed.error
+    if (isObject(error) && typeof error.type === 'string' && error.type !== '') return error.type
+  } catch {
+    // 不是 JSON 就没有 type。
+  }
+  return undefined
+}
+
 /** 从响应体里抠出可读的错误文本。 */
 export async function readErrorText(response: Response): Promise<string> {
   try {
-    const text = await response.text()
-    if (text === '') return `HTTP ${response.status}`
-    try {
-      const parsed = JSON.parse(text) as unknown
-      if (isObject(parsed)) {
-        const error = parsed.error
-        if (typeof error === 'string') return error
-        if (isObject(error) && typeof error.message === 'string') return error.message
-        if (typeof parsed.message === 'string') return parsed.message
-        if (typeof parsed.msg === 'string') return parsed.msg
-      }
-    } catch {
-      // 不是 JSON：直接用原文。
-    }
-    return text.length > 600 ? `${text.slice(0, 600)}…` : text
+    return errorMessageFromText(await response.text(), response.status)
   } catch {
     return `HTTP ${response.status}`
   }
 }
 
-/** 归类一次上游失败。 */
-export function classifyUpstreamError(status: number, message: string): UpstreamError {
+/** 归类一次上游失败。`errorType` 有值时 credit 类错误优先于状态码归类（type 决定重试语义）。 */
+export function classifyUpstreamError(status: number, message: string, errorType?: string): UpstreamError {
+  const credit = creditErrorPreset(errorType)
+  if (credit !== undefined) {
+    const text = message === '' ? credit.message : message
+    return credit.retryable
+      ? { kind: 'overloaded', status, message: text, retryable: true, needsLogin: false }
+      : { kind: 'quota', status, message: text, retryable: false, needsLogin: false }
+  }
   const text = message.toLowerCase()
   if (status === 401) {
     return { kind: 'auth', status, message, retryable: false, needsLogin: true }
@@ -381,6 +409,11 @@ function numberOrUndefined(value: unknown): number | undefined {
  * pi-ai，它会把这段当正文渲染出来，用户看到一堆 JSON 而不是错误提示。
  */
 export function firstFrameError(text: string): string | undefined {
+  return firstFrameErrorInfo(text)?.message
+}
+
+/** 同上，但同时带出 error.type（credit 错误在流式帧里也只认 type）。 */
+export function firstFrameErrorInfo(text: string): { message: string; type?: string } | undefined {
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('data:')) continue
@@ -390,8 +423,14 @@ export function firstFrameError(text: string): string | undefined {
       const parsed = JSON.parse(payload) as unknown
       if (!isObject(parsed)) continue
       const error = parsed.error
-      if (isObject(error) && typeof error.message === 'string') return error.message
-      if (typeof error === 'string' && error !== '') return error
+      const type = isObject(error) && typeof error.type === 'string' && error.type !== '' ? error.type : undefined
+      if (isObject(error) && typeof error.message === 'string' && error.message !== '') {
+        return type === undefined ? { message: error.message } : { message: error.message, type }
+      }
+      if (typeof error === 'string' && error !== '') return { message: error }
+      // 只有 type 没有 message 时，用预置文案（credit 错误在网关侧允许只给 type）。
+      const preset = creditErrorPreset(type)
+      if (preset !== undefined) return { message: preset.message, type }
     } catch {
       // 不是 JSON 的帧不是错误帧。
     }

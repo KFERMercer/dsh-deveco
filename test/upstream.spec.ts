@@ -4,8 +4,10 @@ import {
   chatUrl,
   classifyUpstreamError,
   conversationKey,
+  errorTypeFromText,
   exitSessionQueue,
   firstFrameError,
+  firstFrameErrorInfo,
   identityFromHeaders,
   normalizeAffinityId,
   readErrorText,
@@ -165,6 +167,33 @@ describe('classifyUpstreamError', () => {
     expect(error.needsLogin).toBe(false)
     expect(error.retryable).toBe(true)
   })
+
+  it('classifies credit errors by type, ahead of the status code', () => {
+    const insufficient = classifyUpstreamError(402, '', 'CreditInsufficient')
+    expect(insufficient.kind).toBe('quota')
+    expect(insufficient.retryable).toBe(false)
+    expect(insufficient.needsLogin).toBe(false)
+    expect(insufficient.message).toBe('Credits exhausted')
+
+    const unavailable = classifyUpstreamError(403, 'AI credits are unavailable', 'CreditAccountUnavailable')
+    expect(unavailable.kind).toBe('quota')
+    expect(unavailable.retryable).toBe(false)
+
+    const service = classifyUpstreamError(503, 'AI credit service is unavailable', 'CreditServiceUnavailable')
+    expect(service.kind).toBe('overloaded')
+    expect(service.retryable).toBe(true)
+
+    // type 优先于状态码：401 也不能把 credit 服务故障判成重新登录。
+    expect(classifyUpstreamError(401, 'x', 'CreditServiceUnavailable').needsLogin).toBe(false)
+  })
+})
+
+describe('errorTypeFromText', () => {
+  it('reads error.type out of a JSON body', () => {
+    expect(errorTypeFromText('{"error":{"type":"CreditInsufficient","message":"x"}}')).toBe('CreditInsufficient')
+    expect(errorTypeFromText('{"error":{"message":"x"}}')).toBeUndefined()
+    expect(errorTypeFromText('plain failure')).toBeUndefined()
+  })
 })
 
 describe('readErrorText', () => {
@@ -203,6 +232,19 @@ describe('firstFrameError', () => {
 
   it('returns undefined for normal frames', () => {
     expect(firstFrameError('data: {"choices":[{"delta":{"content":"hi"}}]}')).toBeUndefined()
+  })
+})
+
+describe('firstFrameErrorInfo', () => {
+  it('carries the error type alongside the message', () => {
+    expect(firstFrameErrorInfo('data: {"error":{"type":"CreditInsufficient","message":"余额不足 (insufficient_credit)"}}'))
+      .toEqual({ message: '余额不足 (insufficient_credit)', type: 'CreditInsufficient' })
+  })
+
+  it('falls back to the preset message for a type-only credit frame', () => {
+    expect(firstFrameErrorInfo('data: {"error":{"type":"CreditInsufficient"}}'))
+      .toEqual({ message: 'Credits exhausted', type: 'CreditInsufficient' })
+    expect(firstFrameError('data: {"error":{"type":"CreditAccountNotFound"}}')).toBe('AI credits are unavailable')
   })
 })
 

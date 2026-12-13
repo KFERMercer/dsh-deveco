@@ -21,6 +21,7 @@ import {
   DEFAULT_MAX_QUEUE,
   DEFAULT_QUEUE_COOLDOWN_MS,
   DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
+  DEVECO_CREDIT_BENEFITS_URL,
   envNumber,
   exposedModelId,
   upstreamModelId,
@@ -30,14 +31,16 @@ import type { DevecoAccountPool } from './account-pool.ts'
 import { filterEnabledModels, type DevecoCatalog, type DevecoModelInfo } from './catalog.ts'
 import { normalizeChatBody, type NormalizeContext } from './normalize.ts'
 import { DevecoQueueGate, QUEUE_FULL_MESSAGE } from './queue.ts'
-import { looksLikeQuotaExhausted, parseQuotaResetAt, type DevecoQuotaTracker } from './quota.ts'
+import { isCreditExhaustedSignal, looksLikeQuotaExhausted, parseQuotaResetAt, type DevecoQuotaTracker } from './quota.ts'
 import type { DevecoUsageTracker } from './usage.ts'
 import {
   buildChatHeaders,
   chatUrl,
   classifyUpstreamError,
+  errorMessageFromText,
+  errorTypeFromText,
   exitSessionQueue,
-  firstFrameError,
+  firstFrameErrorInfo,
   identityFromHeaders,
   readErrorText,
   usageFromJson,
@@ -362,11 +365,11 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
             // 上游有时以 200 + SSE 报错：第一帧是 {"error":…}。先探一帧再决定怎么回。
             if (peeked.length < PEEK_LIMIT && !peeked.includes('\n')) continue
             decided = true
-            const early = firstFrameError(peeked)
+            const early = firstFrameErrorInfo(peeked)
             if (early !== undefined) {
               await reader.cancel().catch(() => {})
-              const classified = classifyUpstreamError(400, early)
-              stats.lastError = `early: ${early}`
+              const classified = classifyUpstreamError(400, early.message, early.type)
+              stats.lastError = `early: ${early.message}`
               openAiError(res, 502, classified.message, classified.kind)
               return
             }
@@ -628,26 +631,33 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
             })
             return
           }
-          const message = await readErrorText(response)
-          const classified = classifyUpstreamError(response.status, message)
+          // 响应体只读一次：message 与 error.type 都要，type 决定 credit 错误的归类。
+          const rawError = await response.text().catch(() => '')
+          const message = errorMessageFromText(rawError, response.status)
+          const errorType = errorTypeFromText(rawError)
+          const detail = errorType === undefined ? message : `${errorType}: ${message}`
+          const classified = classifyUpstreamError(response.status, message, errorType)
           usage.record({ account: accountId, model: wireModel, ok: false, ms: Date.now() - started })
           stats.lastStatus = response.status
-          stats.lastError = `${classified.kind}: ${message}`
-          recordFailure(accountId, response.status, classified.kind, message)
+          stats.lastError = `${classified.kind}: ${detail}`
+          recordFailure(accountId, response.status, classified.kind, detail)
           // 额度用尽与「服务过载」不是一回事：只有前者才记进额度状态。
-          if (looksLikeQuotaExhausted(response.status, message)) {
-            quota.noteExhausted(accountId, message)
+          if (looksLikeQuotaExhausted(response.status, message, errorType)) {
+            quota.noteExhausted(accountId, detail)
           }
           if (classified.kind === 'quota') {
-            // 免费额度用尽：同一个账号重试、换号都没有意义，直接把「什么时候恢复」告诉用户。
+            // 免费/credit 额度用尽：同一个账号重试、换号都没有意义，直接把「怎么恢复」告诉用户。
             const resetAt = parseQuotaResetAt(message)
             const resetText = resetAt === undefined
               ? ''
               : ` It resets at ${new Date(resetAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}.`
+            const lead = isCreditExhaustedSignal(message, errorType)
+              ? `DevEco credits for this account are exhausted.${resetText} ${message} See ${DEVECO_CREDIT_BENEFITS_URL}`
+              : `DevEco free quota for this account is used up.${resetText} ${message}`
             lastError = {
               kind: 'quota',
               status: response.status,
-              message: `DevEco free quota for this account is used up.${resetText} ${message}`,
+              message: lead,
               retryable: false,
               needsLogin: false,
             }

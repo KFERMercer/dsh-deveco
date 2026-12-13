@@ -92,6 +92,21 @@ export interface DevecoSettingsKey {
   quotaNote: string
   quotaProbeDone: string
   quotaExhaustedNotice: string
+  quotaBalance: string
+  quotaCreditsUsed: string
+  quotaUpdatedAt: string
+  quotaCreditsDisabled: string
+  quotaCreditsNotDeployed: string
+  quotaNeedsSignIn: string
+  quotaUnavailable: string
+  quotaWindowHourly: string
+  quotaWindowWeekly: string
+  quotaWindowMonthly: string
+  quotaNextReset: string
+  quotaSummaryLive: string
+  quotaSummaryFallback: string
+  quotaSummaryExhausted: string
+  quotaSummaryOk: string
 
   displayTitle: string
   showSidebar: string
@@ -192,9 +207,24 @@ export const zh: DevecoSettingsKey = {
   quotaExhaustedTag: '额度用尽',
   quotaUsage: '本窗口本机 {tokens} tokens',
   quotaRefresh: '刷新额度',
-  quotaRefreshing: '探测中…',
-  quotaNote: 'DevEco 不提供额度查询接口，所以这里没有「剩余额度」这个数字。「刷新额度」也不会让额度变多：它重新探测每个账号现在还能不能用（拉一次模型目录），并刷新本窗口的重置时间；真正用尽时上游会拒绝请求，插件会把那个账号标成「额度用尽」直到窗口重置。',
-  quotaProbeDone: '已探测 {count} 个账号',
+  quotaRefreshing: '查询中…',
+  quotaNote: '「刷新额度」会向 DevEco 查询真实额度：优先 credit 余额，credit 未部署/未启用时回退用量窗口（小时/周/月剩余）。还没查询过时这里只有本机用量与本地窗口。查询不会产生额度；聊天被额度拒绝时账号会标「额度用尽」，直到下一次查询或请求证明恢复。',
+  quotaProbeDone: '已查询 {count} 个账号',
+  quotaBalance: '余额 {balance}',
+  quotaCreditsUsed: '已用 {used} / 共 {total}',
+  quotaUpdatedAt: '更新于 {time}',
+  quotaCreditsDisabled: 'credit 未启用',
+  quotaCreditsNotDeployed: 'credit 未部署',
+  quotaNeedsSignIn: '需重新登录',
+  quotaUnavailable: '额度查询暂不可用',
+  quotaWindowHourly: '小时剩余 {remaining}',
+  quotaWindowWeekly: '周剩余 {remaining}',
+  quotaWindowMonthly: '月剩余 {remaining}',
+  quotaNextReset: '重置 {time}',
+  quotaSummaryLive: '{count} 个账号 credit 正常',
+  quotaSummaryFallback: '{count} 个账号走用量窗口',
+  quotaSummaryExhausted: '{count} 个账号额度用尽',
+  quotaSummaryOk: '账号可用',
   quotaExhaustedNotice: '{count} 个账号在本窗口被上游判为额度用尽',
 
   displayTitle: '显示',
@@ -296,9 +326,24 @@ export const en: DevecoSettingsKey = {
   quotaExhaustedTag: 'Out of quota',
   quotaUsage: '{tokens} tokens from this device this window',
   quotaRefresh: 'Refresh quota',
-  quotaRefreshing: 'Probing…',
-  quotaNote: 'DevEco exposes no quota endpoint, so there is no "remaining" number here. "Refresh quota" does not add any quota: it re-probes whether each account can still be used (one model-catalog fetch) and refreshes this window\'s reset time. When the quota really runs out the upstream rejects requests, and the plugin marks that account "out of quota" until the window resets.',
-  quotaProbeDone: 'Probed {count} account(s)',
+  quotaRefreshing: 'Querying…',
+  quotaNote: '"Refresh quota" queries DevEco for the real quota: the credit balance first, falling back to usage windows (hourly/weekly/monthly remaining) when credits are not deployed or disabled. Before the first query this box only shows this device\'s usage and the local window. Querying never grants quota; when the upstream rejects a chat for quota/credits the account is marked "out of quota" until the next query or request proves otherwise.',
+  quotaProbeDone: 'Queried {count} account(s)',
+  quotaBalance: 'Balance {balance}',
+  quotaCreditsUsed: 'used {used} / granted {total}',
+  quotaUpdatedAt: 'updated {time}',
+  quotaCreditsDisabled: 'credits disabled',
+  quotaCreditsNotDeployed: 'credits not deployed',
+  quotaNeedsSignIn: 'needs sign-in',
+  quotaUnavailable: 'quota query unavailable',
+  quotaWindowHourly: 'hourly remaining {remaining}',
+  quotaWindowWeekly: 'weekly remaining {remaining}',
+  quotaWindowMonthly: 'monthly remaining {remaining}',
+  quotaNextReset: 'resets {time}',
+  quotaSummaryLive: '{count} account(s) on credits',
+  quotaSummaryFallback: '{count} account(s) on usage windows',
+  quotaSummaryExhausted: '{count} account(s) out of quota',
+  quotaSummaryOk: 'accounts usable',
   quotaExhaustedNotice: '{count} account(s) are out of quota for this window',
 
   displayTitle: 'Display',

@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Button, Checkbox, Input, SegmentedTabs, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SegmentedTab, StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
+  AccountQuota,
   DevecoDisplayFlags,
   DevecoModelSelection,
   DevecoWebAccount,
@@ -19,6 +20,7 @@ import type {
   DevecoWebStatus,
   CheckinOutcome,
   QuotaRefreshResult,
+  QuotaWindows,
 } from '../web-status.ts'
 import { DEFAULT_DISPLAY_FLAGS, displaySnapshot, publishDisplay, subscribeDisplay } from './display-store.ts'
 import { setSettingsEntryWanted, setSidebarPanelWanted } from './panel-switch.ts'
@@ -60,6 +62,62 @@ function statusOfDot(account: DevecoWebAccount): StateDotState {
   if (account.paused) return 'idle'
   if (account.slot?.coolUntil !== undefined && account.slot.coolUntil > Date.now()) return 'warning'
   return 'done'
+}
+
+type Translate = DevecoPluginCardInjected['t']
+
+function formatCreditAmount(value: number | undefined, precision: number | undefined): string {
+  return value === undefined ? '—' : value.toFixed(precision ?? 2)
+}
+
+function quotaWindowsDetail(windows: QuotaWindows, t: Translate): string {
+  const parts: string[] = []
+  if (windows.hourly?.remaining !== undefined) {
+    parts.push(t('quotaWindowHourly', { remaining: formatCount(windows.hourly.remaining) }))
+  }
+  if (windows.weekly?.remaining !== undefined) {
+    parts.push(t('quotaWindowWeekly', { remaining: formatCount(windows.weekly.remaining) }))
+  }
+  if (windows.monthly?.remaining !== undefined) {
+    parts.push(t('quotaWindowMonthly', { remaining: formatCount(windows.monthly.remaining) }))
+  }
+  let nextReset: number | undefined
+  for (const window of [windows.hourly, windows.weekly, windows.monthly]) {
+    if (window?.nextResetTime === undefined) continue
+    const at = Date.parse(window.nextResetTime)
+    if (Number.isFinite(at) && (nextReset === undefined || at < nextReset)) nextReset = at
+  }
+  if (nextReset !== undefined) parts.push(t('quotaNextReset', { time: formatWhen(nextReset) }))
+  return parts.join(' · ')
+}
+
+/** 一行上游额度事实的展示文案。 */
+function quotaDetail(quota: AccountQuota, t: Translate): string {
+  const { credits, windows } = quota
+  if (credits.status === 'ok') {
+    const parts = [t('quotaBalance', { balance: formatCreditAmount(credits.balance, credits.precision) })]
+    if (credits.used !== undefined && credits.total !== undefined) {
+      parts.push(t('quotaCreditsUsed', {
+        used: formatCreditAmount(credits.used, credits.precision),
+        total: formatCreditAmount(credits.total, credits.precision),
+      }))
+    }
+    if (credits.updatedAt !== undefined) {
+      const at = Date.parse(credits.updatedAt)
+      parts.push(t('quotaUpdatedAt', { time: Number.isFinite(at) ? formatWhen(at) : credits.updatedAt }))
+    }
+    return parts.join(' · ')
+  }
+  if (credits.status === 'disabled') {
+    const detail = windows === undefined ? '' : quotaWindowsDetail(windows, t)
+    return detail === '' ? t('quotaCreditsDisabled') : `${t('quotaCreditsDisabled')} · ${detail}`
+  }
+  if (credits.status === 'not_deployed') {
+    const detail = windows === undefined ? '' : quotaWindowsDetail(windows, t)
+    return detail === '' ? t('quotaCreditsNotDeployed') : detail
+  }
+  if (credits.status === 'unauthenticated') return t('quotaNeedsSignIn')
+  return credits.message ?? t('quotaUnavailable')
 }
 
 /** 一个账号行。 */
@@ -398,10 +456,10 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
   }
 
   /**
-   * 「刷新额度」：重新探测账号可用性。
+   * 「刷新额度」：向每个账号查询真实额度（credit 余额，兜底用量窗口）。
    *
-   * 它不可能查到「还剩多少」—— 上游没有这个接口 —— 所以按钮旁边必须写清楚它做了什么，
-   * 否则用户点完会以为额度被刷新了。
+   * 查询不会产生额度，所以按钮旁边（quotaNote）必须写清楚它做了什么，
+   * 否则用户点完会以为点了充值。
    */
   const refreshQuota = async (): Promise<void> => {
     setBusy('quota')
@@ -411,8 +469,24 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
         { method: 'POST', body: '{}' },
       )
       setStatus(result.status)
-      setNotice(`${t('quotaProbeDone', { count: result.outcome.probed })}：${result.outcome.message}`)
-      setError(result.outcome.ok ? undefined : result.outcome.message)
+      // 提示文案在客户端按 i18n 组装；宿主 outcome.message 是英文诊断串，不直接上界面。
+      const upstream = result.status.quota?.upstream ?? {}
+      let live = 0
+      let fallback = 0
+      for (const accountQuota of Object.values(upstream)) {
+        if (accountQuota.credits.status === 'ok') live += 1
+        else if (accountQuota.credits.status === 'disabled' || accountQuota.credits.status === 'not_deployed') fallback += 1
+      }
+      const exhaustedCount = result.outcome.accounts.filter(account => account.exhausted).length
+      const parts: string[] = []
+      if (live > 0) parts.push(t('quotaSummaryLive', { count: live }))
+      if (fallback > 0) parts.push(t('quotaSummaryFallback', { count: fallback }))
+      if (exhaustedCount > 0) parts.push(t('quotaSummaryExhausted', { count: exhaustedCount }))
+      if (parts.length === 0 && result.outcome.ok) parts.push(t('quotaSummaryOk'))
+      setNotice(`${t('quotaProbeDone', { count: result.outcome.probed })}${parts.length === 0 ? '' : `：${parts.join('；')}`}`)
+      setError(result.outcome.ok
+        ? undefined
+        : result.outcome.accounts.find(account => !account.ok)?.message ?? result.outcome.message)
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {
@@ -483,6 +557,22 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
    * 旧宿主不返回它时就整块不渲染，而不是让整张卡片崩掉。
    */
   const quota = status?.quota
+  /**
+   * 已查询过的账号各一行真值。`quota.upstream` 在旧宿主上不存在，所以可选链兜底；
+   * 一行都没有时回落到本地窗口行（还没点过「刷新额度」的新用户走这条）。
+   */
+  const quotaUpstreamRows: { id: string; name: string; detail: string }[] = []
+  if (quota !== undefined) {
+    for (const account of accounts) {
+      const upstream = quota.upstream?.[account.id]
+      if (upstream === undefined) continue
+      quotaUpstreamRows.push({
+        id: account.id,
+        name: accountDisplayName(account, t('accountNoLabel')),
+        detail: quotaDetail(upstream, t),
+      })
+    }
+  }
 
   return (
     <div className={styles.card}>
@@ -610,10 +700,7 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
             <div className={styles.quotaBox}>
               <div className={styles.toolbar}>
                 <span className={styles.quotaTitle}>{t('quotaTitle')}</span>
-                <Tag tone={quota.exhausted.length > 0 ? 'danger' : 'outline'}>
-                  {t('quotaWindow', { window: quota.window.label })}
-                </Tag>
-                <span className={styles.muted}>{t('quotaResetIn', { time: quota.resetIn })}</span>
+                {quota.exhausted.length > 0 ? <Tag tone="danger">{t('quotaExhaustedTag')}</Tag> : null}
                 <span className={styles.muted}>
                   {t('quotaUsage', {
                     tokens: formatCount((usage?.today.inputTokens ?? 0) + (usage?.today.outputTokens ?? 0)),
@@ -628,6 +715,20 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
                   {busy === 'quota' ? t('quotaRefreshing') : t('quotaRefresh')}
                 </Button>
               </div>
+              {quotaUpstreamRows.length === 0 ? (
+                <div className={styles.muted}>
+                  {t('quotaWindow', { window: quota.window.label })} · {t('quotaResetIn', { time: quota.resetIn })}
+                </div>
+              ) : (
+                <div className={styles.list}>
+                  {quotaUpstreamRows.map(row => (
+                    <div key={row.id} className={styles.checkinRow}>
+                      <span className={styles.accountName}>{row.name}</span>
+                      <span className={styles.muted}>{row.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {quota.exhausted.length === 0 ? null : (
                 <div className={styles.quotaExhausted}>
                   <Tag tone="danger">{t('quotaExhaustedTag')}</Tag>

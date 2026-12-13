@@ -1,23 +1,61 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CREDITS_CACHE_TTL_MS,
   DEFAULT_QUOTA_RESET_HOUR,
   DevecoQuotaTracker,
+  fetchAccountQuota,
+  fetchCredits,
   formatQuotaRemaining,
   looksLikeQuotaExhausted,
+  parseCredits,
   parseQuotaResetAt,
+  parseQuotaWindows,
   quotaWindow,
   quotaWindowKey,
+  resetCreditsCache,
 } from '../src/quota.ts'
 
 const HOUR = 60 * 60 * 1000
 
 afterEach(() => {
   delete process.env.DEVECO_QUOTA_RESET_HOUR
+  resetCreditsCache()
 })
 
 /** 本地时间的时间戳（不受测试机时区影响，构造用本地时间分量）。 */
 function local(year: number, month: number, day: number, hour: number, minute = 0): number {
   return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+/** 打桩 globalThis.fetch；调用方必须在 finally 里 restore()。 */
+function stubFetch(handler: (url: string, init: RequestInit | undefined) => Response | Promise<Response>) {
+  const calls: { url: string; init: RequestInit | undefined }[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : (input as Request).url
+    calls.push({ url, init })
+    return handler(url, init)
+  }) as typeof fetch
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original
+    },
+  }
+}
+
+const creditOkBody = {
+  code: 200,
+  message: 'success',
+  data: { availableCredit: '12.30', totalUsedCredit: '5.66', totalGrantedCredit: '18.00', asOf: '2026-12-02T00:00:00Z' },
 }
 
 describe('quotaWindow', () => {
@@ -115,6 +153,22 @@ describe('looksLikeQuotaExhausted', () => {
     expect(looksLikeQuotaExhausted(500, 'internal error')).toBe(false)
     expect(looksLikeQuotaExhausted(400, 'the request param is invalid')).toBe(false)
   })
+
+  it('recognises credit exhaustion by type and by contract marker', () => {
+    expect(looksLikeQuotaExhausted(402, 'anything', 'CreditInsufficient')).toBe(true)
+    expect(looksLikeQuotaExhausted(403, 'anything', 'CreditAccountNotFound')).toBe(true)
+    expect(looksLikeQuotaExhausted(403, '积分已耗尽，请充值后继续使用 (insufficient_credit)')).toBe(true)
+    expect(looksLikeQuotaExhausted(403, 'Credits_Exhausted: balance too low')).toBe(true)
+  })
+
+  it('never treats a credit service outage as exhausted', () => {
+    expect(looksLikeQuotaExhausted(503, 'credits exhausted', 'CreditServiceUnavailable')).toBe(false)
+  })
+
+  it('does not match an unmarked Chinese-only credit message', () => {
+    // 上游契约：文案必须带标记，纯中文句子可能是别的系统的错误回显。
+    expect(looksLikeQuotaExhausted(403, '积分已耗尽，请充值后继续使用')).toBe(false)
+  })
 })
 
 describe('parseQuotaResetAt', () => {
@@ -198,5 +252,186 @@ describe('DevecoQuotaTracker', () => {
     const tracker = new DevecoQuotaTracker({ now: () => local(2026, 11, 15, 10) })
     tracker.noteExhausted('a', 'x'.repeat(1000))
     expect((tracker.state('a')?.message ?? '').length).toBeLessThanOrEqual(301)
+  })
+
+  it('keeps upstream quota facts in the snapshot, filtered by account', () => {
+    const now = local(2026, 11, 15, 10)
+    const tracker = new DevecoQuotaTracker({ now: () => now })
+    tracker.noteUpstreamQuota('a', {
+      credits: { status: 'ok', balance: 12.3, used: 5.66, total: 18, precision: 2 },
+      fetchedAt: now,
+    })
+    const snapshot = tracker.snapshot(['a'])
+    expect(snapshot.hasUpstreamEndpoint).toBe(true)
+    expect(snapshot.upstream.a?.credits.balance).toBe(12.3)
+    expect(tracker.snapshot(['b']).upstream).toEqual({})
+    expect(tracker.snapshot(['b']).hasUpstreamEndpoint).toBe(false)
+  })
+
+  it('accepts an explicit reset instant for window exhaustion', () => {
+    const now = local(2026, 11, 15, 10)
+    const resetAt = now + HOUR
+    const tracker = new DevecoQuotaTracker({ now: () => now })
+    tracker.noteExhausted('a', 'upstream quota window exhausted (remaining 0)', resetAt)
+    expect(tracker.snapshot(['a']).exhaustedUntil).toBe(resetAt)
+  })
+})
+
+describe('parseCredits', () => {
+  it('reads a live balance with string amounts', () => {
+    expect(parseCredits(200, creditOkBody)).toEqual({
+      status: 'ok',
+      balance: 12.3,
+      used: 5.66,
+      total: 18,
+      precision: 2,
+      updatedAt: '2026-12-02T00:00:00Z',
+    })
+  })
+
+  it('accepts numeric amounts, a negative balance, and the legacy asof key', () => {
+    expect(parseCredits(200, {
+      code: 200,
+      message: 'success',
+      data: { availableCredit: -1.5, totalUsedCredit: -3, totalGrantedCredit: 10, asof: 't' },
+    })).toEqual({ status: 'ok', balance: -1.5, total: 10, precision: 2, updatedAt: 't' })
+  })
+
+  it('settles unbuilt-route shapes as not_deployed', () => {
+    expect(parseCredits(404, undefined)).toEqual({ status: 'not_deployed' })
+    expect(parseCredits(501, '<html>')).toEqual({ status: 'not_deployed' })
+    expect(parseCredits(401, { code: 124002 })).toEqual({ status: 'not_deployed' })
+  })
+
+  it('settles gateway auth failures as unauthenticated', () => {
+    expect(parseCredits(200, { code: 401, message: 'nope' }).status).toBe('unauthenticated')
+    expect(parseCredits(401, { errorCode: 4016 }).status).toBe('unauthenticated')
+    expect(parseCredits(200, { errorCode: 5002 }).status).toBe('unauthenticated')
+  })
+
+  it('settles admission failures as a zero balance, not an error', () => {
+    expect(parseCredits(403, undefined)).toEqual({ status: 'ok', balance: 0, precision: 2 })
+  })
+
+  it('settles CreditDisabled and other business failures', () => {
+    expect(parseCredits(200, { code: 409, message: 'disabled' }).status).toBe('disabled')
+    expect(parseCredits(500, { message: 'upstream broke' })).toEqual({ status: 'unavailable', message: 'upstream broke' })
+    expect(parseCredits(200, { code: 500, message: 'busy' })).toEqual({ status: 'unavailable', message: 'busy' })
+    expect(parseCredits(200, { code: 200, message: 'success', data: {} }).status).toBe('unavailable')
+    expect(parseCredits(200, { code: 200, message: 'success', data: { availableCredit: '  ' } }).status).toBe('unavailable')
+  })
+})
+
+describe('parseQuotaWindows', () => {
+  it('reads the first usage entry of each window', () => {
+    expect(parseQuotaWindows({
+      data: {
+        userHourly: {
+          enabled: true,
+          periodHours: 1,
+          nextResetTime: '2026-12-14T00:00:00Z',
+          usage: { first: { total: 100, used: 40, remaining: 60 }, second: { total: 9, used: 9, remaining: 0 } },
+        },
+        userWeekly: { enabled: false, usage: {} },
+      },
+    })).toEqual({
+      hourly: { enabled: true, periodHours: 1, nextResetTime: '2026-12-14T00:00:00Z', total: 100, used: 40, remaining: 60 },
+      weekly: { enabled: false },
+    })
+  })
+
+  it('returns no windows for missing bodies', () => {
+    expect(parseQuotaWindows(undefined)).toEqual({})
+    expect(parseQuotaWindows({})).toEqual({})
+    expect(parseQuotaWindows({ data: null })).toEqual({})
+  })
+})
+
+describe('fetchCredits cache', () => {
+  it('caches settled results per token for the TTL, then refetches', async () => {
+    let now = 1_000_000
+    const stub = stubFetch(() => jsonResponse(200, creditOkBody))
+    try {
+      expect((await fetchCredits('tok-a', { now: () => now })).status).toBe('ok')
+      expect((await fetchCredits('tok-a', { now: () => now })).status).toBe('ok')
+      expect(stub.calls).toHaveLength(1)
+      now += CREDITS_CACHE_TTL_MS + 1
+      await fetchCredits('tok-a', { now: () => now })
+      expect(stub.calls).toHaveLength(2)
+      await fetchCredits('tok-b', { now: () => now })
+      expect(stub.calls).toHaveLength(3)
+    } finally {
+      stub.restore()
+    }
+  })
+
+  it('does not cache unavailable results', async () => {
+    const stub = stubFetch(() => jsonResponse(500, { message: 'x' }))
+    try {
+      expect((await fetchCredits('tok-a')).status).toBe('unavailable')
+      expect((await fetchCredits('tok-a')).status).toBe('unavailable')
+      expect(stub.calls).toHaveLength(2)
+    } finally {
+      stub.restore()
+    }
+  })
+})
+
+describe('fetchAccountQuota fallback chain', () => {
+  it('does not fire the windows request while credits are live', async () => {
+    const stub = stubFetch(() => jsonResponse(200, creditOkBody))
+    try {
+      const quota = await fetchAccountQuota('tok-a')
+      expect(quota.credits).toMatchObject({ status: 'ok', balance: 12.3 })
+      expect(quota.windows).toBeUndefined()
+      expect(stub.calls.map(call => call.url)).toHaveLength(1)
+      expect(stub.calls[0]?.url).toContain('/codeGenie/credit/query')
+      expect(stub.calls[0]?.init?.method).toBe('POST')
+      expect((stub.calls[0]?.init?.headers as Record<string, string>)['Authorization']).toBe('Bearer tok-a')
+    } finally {
+      stub.restore()
+    }
+  })
+
+  it('falls back to usage windows when credits are disabled', async () => {
+    const stub = stubFetch(url => url.includes('/credit/query')
+      ? jsonResponse(200, { code: 409, message: 'CreditDisabled' })
+      : jsonResponse(200, { data: { userHourly: { enabled: true, usage: { m: { total: 10, used: 3, remaining: 7 } } } } }))
+    try {
+      const quota = await fetchAccountQuota('tok-a')
+      expect(quota.credits.status).toBe('disabled')
+      expect(quota.windows?.hourly?.remaining).toBe(7)
+      expect(stub.calls.map(call => call.url).join(' ')).toContain('/sse/codeGenie/queryUsageQuota')
+      expect(stub.calls).toHaveLength(2)
+    } finally {
+      stub.restore()
+    }
+  })
+
+  it('falls back to usage windows when the credit route is not deployed', async () => {
+    const stub = stubFetch(url => url.includes('/credit/query')
+      ? new Response('<html>not found</html>', { status: 404 })
+      : jsonResponse(200, { data: { userWeekly: { enabled: true, usage: { m: { total: 5, used: 1, remaining: 4 } } } } }))
+    try {
+      const quota = await fetchAccountQuota('tok-a')
+      expect(quota.credits.status).toBe('not_deployed')
+      expect(quota.windows?.weekly?.remaining).toBe(4)
+    } finally {
+      stub.restore()
+    }
+  })
+
+  it('does not fire the windows request when the credit query itself fails', async () => {
+    const stub = stubFetch(() => {
+      throw new Error('ECONNRESET')
+    })
+    try {
+      const quota = await fetchAccountQuota('tok-a')
+      expect(quota.credits.status).toBe('unavailable')
+      expect(quota.windows).toBeUndefined()
+      expect(stub.calls).toHaveLength(1)
+    } finally {
+      stub.restore()
+    }
   })
 })
