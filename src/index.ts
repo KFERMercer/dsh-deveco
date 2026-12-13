@@ -259,7 +259,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     result: Promise<unknown>
     cancel: () => void
   }> => {
-    const started = await startLogin({ openBrowser: true })
+    // 登录页链接由卡片在界面内展示给用户，由用户自己打开；宿主不拉起浏览器。
+    const started = await startLogin({ openBrowser: false })
     const session: LoginSessionView = { started }
     loginSessions.set(started.url, session)
     void started.result.then(async outcome => {

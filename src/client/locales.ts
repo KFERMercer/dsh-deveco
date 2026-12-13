@@ -30,6 +30,8 @@ export interface DevecoSettingsKey {
   signInWaiting: string
   signInDone: string
   signInFailed: string
+  signInOpenPrompt: string
+  signInOpenLink: string
   pasteToken: string
   pasteTokenPlaceholder: string
   pasteTokenSubmit: string
@@ -134,11 +136,13 @@ export const zh: DevecoSettingsKey = {
   signedOut: '还没有登录任何账号',
   signedInCount: '已登录 {count} 个账号',
   signIn: '登录华为账号',
-  signInHint: '会打开华为登录页，授权完成后自动回到这里。只支持中国大陆账号。',
-  signInOpening: '正在打开登录页…',
-  signInWaiting: '已打开登录页，等你在浏览器里完成登录…',
+  signInHint: '点击登录后，本页会给出华为登录链接；授权完成后自动回到这里。只支持中国大陆账号。',
+  signInOpening: '正在获取登录链接…',
+  signInWaiting: '请打开下方的华为登录链接完成登录…',
   signInDone: '登录成功',
   signInFailed: '登录失败：{message}',
+  signInOpenPrompt: '请打开下面的链接，在浏览器中完成华为账号登录：',
+  signInOpenLink: '打开华为登录页',
   pasteToken: '或者直接粘贴 jwtToken',
   pasteTokenPlaceholder: '粘贴以 eyJ 开头的 jwtToken',
   pasteTokenSubmit: '保存令牌',
@@ -243,11 +247,13 @@ export const en: DevecoSettingsKey = {
   signedOut: 'No account signed in yet',
   signedInCount: '{count} account(s) signed in',
   signIn: 'Sign in with Huawei',
-  signInHint: 'Opens the Huawei sign-in page; it comes back here when you are done. China-region accounts only.',
-  signInOpening: 'Opening the sign-in page…',
-  signInWaiting: 'Waiting for you to finish signing in in the browser…',
+  signInHint: 'Start sign-in and this page shows the Huawei sign-in link; it comes back here when you are done. China-region accounts only.',
+  signInOpening: 'Getting the sign-in link…',
+  signInWaiting: 'Open the Huawei sign-in link below and finish signing in…',
   signInDone: 'Signed in',
   signInFailed: 'Sign-in failed: {message}',
+  signInOpenPrompt: 'Open this link to sign in with your Huawei account in the browser:',
+  signInOpenLink: 'Open the Huawei sign-in page',
   pasteToken: 'Or paste a jwtToken directly',
   pasteTokenPlaceholder: 'Paste the jwtToken that starts with eyJ',
   pasteTokenSubmit: 'Save token',

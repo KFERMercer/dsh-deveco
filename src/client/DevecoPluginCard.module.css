@@ -68,6 +68,20 @@
   flex-wrap: wrap;
 }
 
+.signInPrompt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.signInLink {
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .tokenInput {
   flex: 1 1 220px;
   min-width: 180px;

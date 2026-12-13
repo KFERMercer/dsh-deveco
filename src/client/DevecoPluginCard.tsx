@@ -211,7 +211,7 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [dock, setDock] = useState<DevecoDockFlags>(dockSnapshot().dock ?? DEFAULT_DOCK_FLAGS)
   const mounted = useRef(true)
-  const loginUrl = useRef<string | undefined>(undefined)
+  const [loginUrl, setLoginUrl] = useState<string | undefined>(undefined)
 
   const refresh = async (): Promise<void> => {
     try {
@@ -294,11 +294,12 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
     setNotice(t('signInOpening'))
     try {
       const started = await requestJson<{ url: string; port: number }>('/api/deveco/login', { method: 'POST' })
-      loginUrl.current = started.url
+      setLoginUrl(started.url)
       setNotice(t('signInWaiting'))
       void pollLogin(started.url)
     } catch (caught: unknown) {
       setNotice(undefined)
+      setLoginUrl(undefined)
       setError(caught instanceof Error ? caught.message : String(caught))
       setBusy(undefined)
     }
@@ -320,9 +321,11 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
         }
         if (outcome.state === 'pending') continue
         if (outcome.state === 'done') {
+          setLoginUrl(undefined)
           setNotice(t('signInDone'))
           await refresh()
         } else {
+          setLoginUrl(undefined)
           setNotice(t('signInFailed', { message: outcome.message ?? outcome.kind ?? 'unknown' }))
         }
         return
@@ -513,6 +516,14 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
             </Button>
             <span className={styles.muted}>{t('signInHint')}</span>
           </div>
+          {loginUrl === undefined ? null : (
+            <div className={styles.signInPrompt}>
+              <span className={styles.muted}>{t('signInOpenPrompt')}</span>
+              <a href={loginUrl} target="_blank" rel="noopener noreferrer" className={styles.signInLink}>
+                {t('signInOpenLink')}
+              </a>
+            </div>
+          )}
           <div className={styles.signInBox}>
             <Input
               value={token}
