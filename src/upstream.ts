@@ -294,12 +294,15 @@ export async function readErrorText(response: Response): Promise<string> {
 /**
  * 归类一次上游失败。`errorType` 有值时 credit 类错误优先于状态码归类（type 决定重试语义）；
  * `modelLimit` 给上下文超限提示提供这条模型自己的渠道上限（见 `contextLimitHint`）。
+ * `errorType === 'OverLimitRequestBody'` 是结构化的溢出信号，先于状态码判定；
+ * `errorCode` 命中已知 gateway code 时不按回显文案判溢出（见 `isContextOverflowPayload`）。
  */
 export function classifyUpstreamError(
   status: number,
   message: string,
   errorType?: string,
   modelLimit?: ModelContextLimit,
+  errorCode?: string,
 ): UpstreamError {
   const credit = creditErrorPreset(errorType)
   if (credit !== undefined) {
@@ -307,6 +310,9 @@ export function classifyUpstreamError(
     return credit.retryable
       ? { kind: 'overloaded', status, message: text, retryable: true, needsLogin: false }
       : { kind: 'quota', status, message: text, retryable: false, needsLogin: false }
+  }
+  if (errorType === 'OverLimitRequestBody') {
+    return contextOverflowError(status, message, modelLimit)
   }
   const text = message.toLowerCase()
   if (status === 401) {
@@ -329,8 +335,9 @@ export function classifyUpstreamError(
   if (status === 429) {
     return { kind: 'rate-limit', status, message, retryable: true, needsLogin: false }
   }
-  if (status === 413 || (status === 400 && looksLikeLengthError(text))) {
-    return { kind: 'context', status, message: `${message}\n${contextLimitHint(modelLimit)}`, retryable: false, needsLogin: false }
+  const overflowExempt = errorCode !== undefined && KNOWN_OVERFLOW_EXEMPT_CODES.has(errorCode)
+  if (status === 413 || (status === 400 && !overflowExempt && looksLikeLengthError(text))) {
+    return contextOverflowError(status, message, modelLimit)
   }
   if (status === 400 && (text.includes('model') || text.includes('param'))) {
     return { kind: 'model', status, message, retryable: false, needsLogin: false }
@@ -354,8 +361,188 @@ function looksLikeLengthError(text: string): boolean {
     || text.includes('prompt length')
     || text.includes('maximum input length')
     || text.includes('context length')
+    || text.includes('context_length_exceeded')
+    || text.includes('exceeds the context window')
+    || text.includes('当前对话达到上下文容量上限')
+    || text.includes('reached its limit')
+    || text.includes('request entity too large')
     || text.includes('overlimit')
     || text.includes('too many tokens')
+}
+
+/** 从错误响应体里取 `error.code`（溢出判定里已知 code 优先于回显文案，见 `isContextOverflowPayload`）。 */
+export function errorCodeFromText(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!isObject(parsed)) return undefined
+    const error = parsed.error
+    if (isObject(error) && typeof error.code === 'string' && error.code !== '') return error.code
+    if (typeof parsed.code === 'string' && parsed.code !== '') return parsed.code
+  } catch {
+    // 不是 JSON 就没有 code。
+  }
+  return undefined
+}
+
+/**
+ * 上下文溢出在上游的固定形状（实测，见 `docs/PROTOCOL.md` 第 7 节）：
+ * 流式是 HTTP 200 + SSE error 帧（`error.type=OverLimitRequestBody`、`code="400"`），
+ * 非流式是 HTTP 400 同形错误体。文案是本地化的整句，OpenAI 客户端（pi-ai）只认
+ * `context_length_exceeded` code 和几句英文短语，不改写就永远不会触发自动压缩。
+ *
+ * 判定顺序和官方一致：`type` 是最强信号；已知 gateway code 次之（错误体回显
+ * 溢出文案时不劫持归类）；最后才查本地化文案。
+ */
+const KNOWN_OVERFLOW_EXEMPT_CODES = new Set([
+  'context_length_exceeded',
+  'insufficient_quota',
+  'insufficient_credit',
+  'CreditExhausted',
+  'usage_not_included',
+  'invalid_prompt',
+  'server_is_overloaded',
+  'server_error',
+])
+
+const OVERFLOW_TEXT_PATTERNS = [
+  /当前对话达到上下文容量上限/,
+  /this conversation has reached its limit[.\s]*try again later or start a new chat/i,
+  /maximum context length is \d+ tokens/i,
+  /prompt is too long/i,
+  /input is too long for requested model/i,
+  /exceeds the context window/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /request entity too large/i,
+]
+
+/** pi-ai 等 OpenAI 客户端能识别为溢出的英文短语；原文没有时补一句（见 `overflowMessage`）。 */
+const CLIENT_OVERFLOW_PHRASES = [
+  /maximum context length is \d+ tokens/i,
+  /prompt is too long/i,
+  /exceeds the context window/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /request entity too large/i,
+]
+
+/** 溢出错误归类：不换号（同一 prompt 对每个账号都超限），文案补 pi-ai 识别短语并附本模型上限提示。 */
+function contextOverflowError(status: number, message: string, modelLimit?: ModelContextLimit): UpstreamError {
+  const base = message.trim() === '' ? 'Input exceeds the context window of this model.' : message
+  const withPhrase = CLIENT_OVERFLOW_PHRASES.some(pattern => pattern.test(base))
+    ? base
+    : `${base}\n\nInput exceeds the context window of this model.`
+  return {
+    kind: 'context',
+    status,
+    message: `${withPhrase}\n${contextLimitHint(modelLimit)}`,
+    retryable: false,
+    needsLogin: false,
+  }
+}
+
+function overflowErrorNode(payload: Record<string, unknown>): Record<string, unknown> {
+  const nested = payload.error
+  return isObject(nested) ? nested : payload
+}
+
+function overflowTextParts(payload: Record<string, unknown>): string[] {
+  const error = overflowErrorNode(payload)
+  const param = isObject(error.param) ? error.param : undefined
+  const parts = [error.message, param?.originalMessage, payload.message]
+  return parts.filter((part): part is string => typeof part === 'string' && part !== '')
+}
+
+function overflowMessage(payload: Record<string, unknown>): string {
+  const text = overflowTextParts(payload).join('\n\n')
+  if (CLIENT_OVERFLOW_PHRASES.some(pattern => pattern.test(text))) return text
+  return text === ''
+    ? 'Input exceeds the context window of this model.'
+    : `${text}\n\nInput exceeds the context window of this model.`
+}
+
+/** 这个载荷是不是上游的上下文溢出错误（结构化 type，或本地化上限文案）。 */
+export function isContextOverflowPayload(payload: unknown): boolean {
+  if (typeof payload === 'string') {
+    return OVERFLOW_TEXT_PATTERNS.some(pattern => pattern.test(payload))
+  }
+  if (!isObject(payload)) return false
+  const error = overflowErrorNode(payload)
+  if (error.type === 'OverLimitRequestBody') return true
+  const code = error.code
+  if (typeof code === 'string' && KNOWN_OVERFLOW_EXEMPT_CODES.has(code)) return false
+  const text = overflowTextParts(payload).join('\n')
+  return OVERFLOW_TEXT_PATTERNS.some(pattern => pattern.test(text))
+}
+
+/**
+ * 把溢出载荷改写成标准错误形状（保留原文），不是溢出时返回 null。
+ * 流式载荷的外层 `type: "error"` 信封保留，非流式只有 `{error}` 时沿用该形状。
+ */
+export function normalizeContextOverflowPayload(payload: unknown): Record<string, unknown> | null {
+  if (!isContextOverflowPayload(payload)) return null
+  if (typeof payload === 'string') {
+    return {
+      type: 'error',
+      error: {
+        type: 'invalid_request_error',
+        code: 'context_length_exceeded',
+        message: overflowMessage({ error: { message: payload } }),
+      },
+    }
+  }
+  if (!isObject(payload)) return null
+  const rewritten: Record<string, unknown> = {
+    ...overflowErrorNode(payload),
+    type: 'invalid_request_error',
+    code: 'context_length_exceeded',
+    message: overflowMessage(payload),
+  }
+  return isObject(payload.error) ? { ...payload, error: rewritten } : { type: 'error', error: rewritten }
+}
+
+/** 改写一行 SSE `data:`；不是溢出帧或不是 data 行时原样返回（含结尾的 `\r`）。 */
+export function rewriteContextOverflowSseLine(line: string): string {
+  const carriageReturn = line.endsWith('\r') ? '\r' : ''
+  const body = carriageReturn === '' ? line : line.slice(0, -1)
+  const match = /^(\s*data:\s*)(.*)$/.exec(body)
+  if (match === null || match[2] === '') return line
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(match[2]) as unknown
+  } catch {
+    return line
+  }
+  const normalized = normalizeContextOverflowPayload(parsed)
+  if (normalized === null) return line
+  return `${match[1] ?? ''}${JSON.stringify(normalized)}${carriageReturn}`
+}
+
+/** 改写一整个非流式错误体；不是溢出时返回 null。 */
+export function rewriteContextOverflowBody(text: string): string | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text) as unknown
+  } catch {
+    return null
+  }
+  const normalized = normalizeContextOverflowPayload(parsed)
+  return normalized === null ? null : JSON.stringify(normalized)
+}
+
+/** 溢出载荷的用户可见文案（原文 + 必要时的识别短语）；不是溢出时返回 null。 */
+export function contextOverflowMessage(payload: unknown): string | null {
+  if (!isContextOverflowPayload(payload)) return null
+  if (typeof payload === 'string') return payload
+  if (!isObject(payload)) return null
+  return overflowMessage(payload)
+}
+
+/** 非流式响应文本的溢出文案；纯文本的本地化上限句同样认。 */
+export function contextOverflowMessageFromBody(text: string): string | null {
+  try {
+    return contextOverflowMessage(JSON.parse(text) as unknown)
+  } catch {
+    return OVERFLOW_TEXT_PATTERNS.some(pattern => pattern.test(text)) ? text : null
+  }
 }
 
 /** 本轮请求的用量。 */
@@ -447,8 +634,10 @@ export function firstFrameError(text: string): string | undefined {
   return firstFrameErrorInfo(text)?.message
 }
 
-/** 同上，但同时带出 error.type（credit 错误在流式帧里也只认 type）。 */
-export function firstFrameErrorInfo(text: string): { message: string; type?: string } | undefined {
+/** 同上，但同时带出 error.type 与 error.code（credit 与溢出错误的归类只认结构化字段）。 */
+export function firstFrameErrorInfo(
+  text: string,
+): { message: string; type?: string; code?: string } | undefined {
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('data:')) continue
@@ -459,13 +648,21 @@ export function firstFrameErrorInfo(text: string): { message: string; type?: str
       if (!isObject(parsed)) continue
       const error = parsed.error
       const type = isObject(error) && typeof error.type === 'string' && error.type !== '' ? error.type : undefined
+      const code = isObject(error) && typeof error.code === 'string' && error.code !== '' ? error.code : undefined
+      const fields = {
+        ...type === undefined ? {} : { type },
+        ...code === undefined ? {} : { code },
+      }
       if (isObject(error) && typeof error.message === 'string' && error.message !== '') {
-        return type === undefined ? { message: error.message } : { message: error.message, type }
+        return { message: error.message, ...fields }
       }
       if (typeof error === 'string' && error !== '') return { message: error }
       // 只有 type 没有 message 时，用预置文案（credit 错误在网关侧允许只给 type）。
+      if (type === 'OverLimitRequestBody') {
+        return { message: 'Input exceeds the context window of this model.', ...fields }
+      }
       const preset = creditErrorPreset(type)
-      if (preset !== undefined) return { message: preset.message, type }
+      if (preset !== undefined) return { message: preset.message, ...fields }
     } catch {
       // 不是 JSON 的帧不是错误帧。
     }

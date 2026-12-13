@@ -336,5 +336,18 @@ not_deployed 时才发窗口请求。窗口只作兜底。界面不同时显示�
   这是上下文超限。回复加上渠道上限提示，不要猜数值。
   提示报被请求模型自己的声明上限（如 DeepSeek 的 1M 上下文、131,072 输出）。
   拿不到该模型的声明值时只说超过渠道上限，不写数字。
+- 上下文超限在上游有固定形状，插件必须改写后上交：
+  流式是 HTTP 200 + SSE error 帧（`error.type` 为 `OverLimitRequestBody`、`code` 为 `"400"`），
+  非流式是 HTTP 400 同形错误体。文案是本地化的整句：
+  `当前对话达到上下文容量上限，请稍后重试或创建新对话。`
+  （英文版为 `This conversation has reached its limit. Try again later or start a new chat.`）。
+  网关还可能在 `error.param.originalMessage` 里附英文细节（实际 token 数）。
+  改写为 `type=invalid_request_error`、`code=context_length_exceeded`，文案保留原文；
+  原文没有客户端可识别的英文短语时补一句 `Input exceeds the context window of this model.`
+  （pi-ai 按文案判定溢出并触发自动压缩，只给中文或 `OverLimitRequestBody` 都认不出来）。
+  归类为 `context` 后不换号：同一 prompt 对每个账号都超限，换号只会白试一圈。
+  已知 gateway code（`insufficient_quota`、`invalid_prompt`、`server_is_overloaded` 等）优先于文案：
+  错误体回显溢出文案不等于溢出，按它自己的 code 归类。
 - `200` 响应也可能以带 `{"error":…}` 的 SSE 帧开头。
   先看第一帧。发现错误就当错误上报，不要让渲染层把 JSON 直接打出来。
+  溢出帧不在第一帧时逐行改写后继续流（半行跨块到达要等拼完整再判），不能原样透传。

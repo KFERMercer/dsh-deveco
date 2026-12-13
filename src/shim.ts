@@ -38,12 +38,15 @@ import {
   buildChatHeaders,
   chatUrl,
   classifyUpstreamError,
+  contextOverflowMessageFromBody,
+  errorCodeFromText,
   errorMessageFromText,
   errorTypeFromText,
   exitSessionQueue,
   firstFrameErrorInfo,
   identityFromHeaders,
   readErrorText,
+  rewriteContextOverflowSseLine,
   usageFromJson,
   streamAuthError,
   usageFromSseLine,
@@ -187,9 +190,15 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload)
 }
 
-/** OpenAI 风格的错误体（pi-ai 认识这个形状）。 */
-function openAiError(res: ServerResponse, status: number, message: string, type = 'upstream_error'): void {
-  json(res, status, { error: { message, type, code: status } })
+/** OpenAI 风格的错误体（pi-ai 认识这个形状）。溢出时 code 要给 `context_length_exceeded`（见第 7 节约定）。 */
+function openAiError(
+  res: ServerResponse,
+  status: number,
+  message: string,
+  type = 'upstream_error',
+  code: string | number = status,
+): void {
+  json(res, status, { error: { message, type, code } })
 }
 
 function readBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<string> {
@@ -349,16 +358,17 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
         openAiError(res, 502, 'dsh-deveco: upstream returned an empty stream')
         return
       }
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-      })
+      // 先只设头不发送：窥探首帧若是错误，要能把状态码改成真实错误码；
+      // writeHead(200) 之后再改状态不生效，客户端会把错误体当 200 流读坏。
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-cache')
+      res.setHeader('Connection', 'keep-alive')
       const reader = body.getReader()
       const decoder = new TextDecoder()
       let carry = ''
       let peeked = ''
       let decided = false
+      let overflowSeen = false
       let idleTimer: ReturnType<typeof setTimeout> | undefined
       const armIdle = (): void => {
         if (idleTimer !== undefined) clearTimeout(idleTimer)
@@ -367,6 +377,12 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
           void reader.cancel().catch(() => {})
         }, idleTimeoutMs)
         idleTimer.unref?.()
+      }
+      const noteOverflow = (): void => {
+        if (overflowSeen) return
+        overflowSeen = true
+        stats.lastError = 'stream-overflow: context_length_exceeded'
+        logger?.warn('dsh-deveco: upstream context overflow mid-stream; rewrote the SSE error line')
       }
       try {
         armIdle()
@@ -384,11 +400,16 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
             const early = firstFrameErrorInfo(peeked)
             if (early !== undefined) {
               await reader.cancel().catch(() => {})
-              const classified = classifyUpstreamError(400, early.message, early.type, modelLimit)
+              const classified = classifyUpstreamError(400, early.message, early.type, modelLimit, early.code)
               stats.lastError = `early: ${early.message}`
-              openAiError(res, 502, classified.message, classified.kind)
+              if (classified.kind === 'context') {
+                openAiError(res, 400, classified.message, 'invalid_request_error', 'context_length_exceeded')
+              } else {
+                openAiError(res, 502, classified.message, classified.kind)
+              }
               return
             }
+            res.writeHead(200)
             text = peeked
             peeked = ''
           }
@@ -397,6 +418,7 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
           if (newline !== -1) {
             const complete = carry.slice(0, newline)
             carry = carry.slice(newline + 1)
+            const outLines: string[] = []
             for (const line of complete.split('\n')) {
               const usageLine = usageFromSseLine(line)
               if (usageLine !== undefined) usageRecord = usageLine
@@ -408,13 +430,21 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
                 stats.lastError = `stream-auth: ${authError}`
                 logger?.warn(`dsh-deveco: upstream denied the token mid-stream: ${authError}`)
               }
+              // 上下文溢出帧（OverLimitRequestBody）可能在开流之后才到：逐行改写成标准错误形状，
+              // pi-ai 才能识别并自动压缩；其余行原样透传。半行留在 carry 里等下一块拼完整再判。
+              const rewritten = rewriteContextOverflowSseLine(line)
+              if (rewritten !== line) noteOverflow()
+              outLines.push(rewritten)
             }
+            res.write(`${outLines.join('\n')}\n`)
           }
-          res.write(value)
         }
         if (carry !== '') {
           const usageLine = usageFromSseLine(carry)
           if (usageLine !== undefined) usageRecord = usageLine
+          const rewritten = rewriteContextOverflowSseLine(carry)
+          if (rewritten !== carry) noteOverflow()
+          res.write(rewritten)
         }
       } catch (error: unknown) {
         logger?.debug(`dsh-deveco: upstream stream ended early (${error instanceof Error ? error.message : String(error)})`)
@@ -652,10 +682,13 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
           }
           // 响应体只读一次：message 与 error.type 都要，type 决定 credit 错误的归类。
           const rawError = await response.text().catch(() => '')
-          const message = errorMessageFromText(rawError, response.status)
+          // 上下文溢出体先取改写文案（保留本地化原文并补 pi-ai 识别短语）；其余错误照常抽 message。
+          const message = contextOverflowMessageFromBody(rawError)
+            ?? errorMessageFromText(rawError, response.status)
           const errorType = errorTypeFromText(rawError)
+          const errorCode = errorCodeFromText(rawError)
           const detail = errorType === undefined ? message : `${errorType}: ${message}`
-          const classified = classifyUpstreamError(response.status, message, errorType, modelLimit)
+          const classified = classifyUpstreamError(response.status, message, errorType, modelLimit, errorCode)
           usage.record({ account: accountId, model: wireModel, ok: false, ms: Date.now() - started })
           stats.lastStatus = response.status
           stats.lastError = `${classified.kind}: ${detail}`
@@ -731,8 +764,15 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
         retryable: false,
         needsLogin: false,
       }
-      if (!res.headersSent) openAiError(res, error.status === 0 ? 502 : error.status, error.message, error.kind)
-      else res.end()
+      if (!res.headersSent) {
+        if (error.kind === 'context') {
+          openAiError(res, error.status === 0 ? 400 : error.status, error.message, 'invalid_request_error', 'context_length_exceeded')
+        } else {
+          openAiError(res, error.status === 0 ? 502 : error.status, error.message, error.kind)
+        }
+      } else {
+        res.end()
+      }
     } finally {
       res.off('close', onClose)
       queue.release()

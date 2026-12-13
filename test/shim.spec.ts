@@ -469,3 +469,133 @@ describe('contextForModel outputCap', () => {
     expect(ctx.outputCap).toBe(32_000)
   })
 })
+
+describe('shim context overflow', () => {
+  const OVERFLOW = {
+    type: 'error',
+    error: {
+      type: 'OverLimitRequestBody',
+      code: '400',
+      message: '当前对话达到上下文容量上限，请稍后重试或创建新对话。',
+    },
+  }
+
+  it('rewrites a first-frame streaming overflow into a context error instead of rotating accounts', async () => {
+    const harness = await buildShim(credential())
+    let attempts = 0
+    let exitCalls = 0
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (isLoopback(url)) return realFetch(input as never)
+      if (url.includes('/exitSessionQueue')) {
+        exitCalls += 1
+        return new Response('{}', { status: 200 })
+      }
+      if (url.includes('/chat/completions')) {
+        attempts += 1
+        return new Response(`event: error\ndata: ${JSON.stringify(OVERFLOW)}\n\n`, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
+      throw new Error(`unexpected upstream call: ${url}`)
+    }) as typeof fetch
+
+    try {
+      const result = await chat(harness, {
+        model: 'GLM-5.1-DevEco',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: true,
+      })
+      expect(result.status).toBe(400)
+      expect(result.text).toContain('context_length_exceeded')
+      expect(result.text).toContain('当前对话达到上下文容量上限')
+      expect(result.text).toContain('Input exceeds the context window of this model.')
+      expect(result.text).toContain('170,000')
+      expect(result.text).not.toContain('OverLimitRequestBody')
+      // 同一 prompt 对每个账号都超限：不换号。
+      expect(attempts).toBe(1)
+      await new Promise<void>(resolve => setTimeout(resolve, 20))
+      expect(exitCalls).toBe(1)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('rewrites a mid-stream overflow frame split across chunks, keeping earlier content', async () => {
+    const harness = await buildShim(credential())
+    const encoder = new TextEncoder()
+    const overflowLine = `data: ${JSON.stringify(OVERFLOW)}`
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (isLoopback(url)) return realFetch(input as never)
+      if (url.includes('/exitSessionQueue')) return new Response('{}', { status: 200 })
+      if (url.includes('/chat/completions')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"hello"}}]}\n\n'))
+            // 溢出帧被切在两块之间：半行必须等下一块拼完整再改写，不能按块透传。
+            controller.enqueue(encoder.encode(overflowLine.slice(0, 30)))
+            controller.enqueue(encoder.encode(`${overflowLine.slice(30)}\n\ndata: [DONE]\n\n`))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      throw new Error(`unexpected upstream call: ${url}`)
+    }) as typeof fetch
+
+    try {
+      const result = await chat(harness, {
+        model: 'GLM-5.1-DevEco',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: true,
+      })
+      expect(result.status).toBe(200)
+      expect(result.text).toContain('hello')
+      expect(result.text).toContain('"code":"context_length_exceeded"')
+      expect(result.text).toContain('"type":"invalid_request_error"')
+      expect(result.text).not.toContain('OverLimitRequestBody')
+      await new Promise<void>(resolve => setTimeout(resolve, 20))
+      expect(harness.shim.stats().lastError).toContain('stream-overflow')
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('rewrites a non-streaming 400 overflow body as a context error without rotating accounts', async () => {
+    const harness = await buildShim(credential())
+    let attempts = 0
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (isLoopback(url)) return realFetch(input as never)
+      if (url.includes('/exitSessionQueue')) return new Response('{}', { status: 200 })
+      if (url.includes('/chat/completions')) {
+        attempts += 1
+        return new Response(JSON.stringify({ error: OVERFLOW.error }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected upstream call: ${url}`)
+    }) as typeof fetch
+
+    try {
+      const result = await chat(harness, {
+        model: 'GLM-5.1-DevEco',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: false,
+      })
+      expect(result.status).toBe(400)
+      expect(result.text).toContain('context_length_exceeded')
+      expect(result.text).toContain('当前对话达到上下文容量上限')
+      expect(result.text).toContain('Input exceeds the context window of this model.')
+      expect(result.text).toContain('170,000')
+      expect(result.text).not.toContain('OverLimitRequestBody')
+      expect(attempts).toBe(1)
+      expect(harness.shim.stats().recentFailures?.[0]?.kind).toBe('context')
+    } finally {
+      await harness.close()
+    }
+  })
+})

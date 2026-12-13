@@ -3,16 +3,23 @@ import {
   buildChatHeaders,
   chatUrl,
   classifyUpstreamError,
+  contextOverflowMessage,
+  contextOverflowMessageFromBody,
   contextLimitHint,
   conversationKey,
+  errorCodeFromText,
   errorTypeFromText,
   exitSessionQueue,
   firstFrameError,
   firstFrameErrorInfo,
+  isContextOverflowPayload,
   identityFromHeaders,
+  normalizeContextOverflowPayload,
   normalizeAffinityId,
   readErrorText,
   resetChatIdCache,
+  rewriteContextOverflowBody,
+  rewriteContextOverflowSseLine,
   streamAuthError,
   usageFromJson,
   usageFromSseLine,
@@ -215,6 +222,37 @@ describe('classifyUpstreamError', () => {
     // type 优先于状态码：401 也不能把 credit 服务故障判成重新登录。
     expect(classifyUpstreamError(401, 'x', 'CreditServiceUnavailable').needsLogin).toBe(false)
   })
+
+  it('classifies the structured overflow type as context, with the phrase pi-ai recognizes', () => {
+    const error = classifyUpstreamError(
+      400,
+      '当前对话达到上下文容量上限，请稍后重试或创建新对话。',
+      'OverLimitRequestBody',
+      { id: 'GLM-5.3-DevEco', contextWindow: 170_000, outputCap: 32_000 },
+    )
+    expect(error.kind).toBe('context')
+    expect(error.retryable).toBe(false)
+    expect(error.message).toContain('当前对话达到上下文容量上限')
+    expect(error.message).toContain('Input exceeds the context window of this model.')
+    expect(error.message).toContain('170,000')
+  })
+
+  it('recognizes the localized overflow sentences without a structured type', () => {
+    const zh = classifyUpstreamError(400, '当前对话达到上下文容量上限，请稍后重试或创建新对话。')
+    expect(zh.kind).toBe('context')
+    const en = classifyUpstreamError(
+      400,
+      'This conversation has reached its limit. Try again later or start a new chat.',
+    )
+    expect(en.kind).toBe('context')
+    expect(en.message.match(/Input exceeds the context window/g)).toHaveLength(1)
+  })
+
+  it('keeps known gateway codes ahead of echoed overflow text', () => {
+    const echoed = 'Invalid prompt: 当前对话达到上下文容量上限，请稍后重试或创建新对话。'
+    const error = classifyUpstreamError(400, echoed, 'BadRequest', undefined, 'invalid_prompt')
+    expect(error.kind).not.toBe('context')
+  })
 })
 
 describe('errorTypeFromText', () => {
@@ -274,6 +312,126 @@ describe('firstFrameErrorInfo', () => {
     expect(firstFrameErrorInfo('data: {"error":{"type":"CreditInsufficient"}}'))
       .toEqual({ message: 'Credits exhausted', type: 'CreditInsufficient' })
     expect(firstFrameError('data: {"error":{"type":"CreditAccountNotFound"}}')).toBe('AI credits are unavailable')
+  })
+
+  it('carries the overflow type and code, and synthesizes a message for a type-only overflow frame', () => {
+    expect(firstFrameErrorInfo(
+      'data: {"error":{"type":"OverLimitRequestBody","code":"400","message":"当前对话达到上下文容量上限，请稍后重试或创建新对话。"}}',
+    )).toEqual({
+      message: '当前对话达到上下文容量上限，请稍后重试或创建新对话。',
+      type: 'OverLimitRequestBody',
+      code: '400',
+    })
+    expect(firstFrameErrorInfo('data: {"error":{"type":"OverLimitRequestBody","code":"400"}}'))
+      .toEqual({ message: 'Input exceeds the context window of this model.', type: 'OverLimitRequestBody', code: '400' })
+  })
+})
+
+describe('context overflow payloads', () => {
+  const structured = {
+    type: 'error',
+    error: {
+      type: 'OverLimitRequestBody',
+      code: '400',
+      message: '当前对话达到上下文容量上限，请稍后重试或创建新对话。',
+      param: {
+        originalMessage:
+          "This model's maximum context length is 202752 tokens. However, you requested 1 output tokens and your prompt contains at least 202752 input tokens.",
+      },
+    },
+  }
+
+  it('recognizes the structured overflow payload and rewrites it without losing the original text', () => {
+    expect(isContextOverflowPayload(structured)).toBe(true)
+    const normalized = normalizeContextOverflowPayload(structured)
+    expect(normalized?.type).toBe('error')
+    const error = normalized?.error as { type: string; code: string; message: string }
+    expect(error.type).toBe('invalid_request_error')
+    expect(error.code).toBe('context_length_exceeded')
+    expect(error.message).toContain('当前对话达到上下文容量上限')
+    expect(error.message).toContain('maximum context length is 202752 tokens')
+    // 原文已有客户端可识别短语（param 里），不再叠加补句。
+    expect(error.message).not.toContain('Input exceeds the context window')
+  })
+
+  it('recognizes localized messages when the type is missing', () => {
+    const zh = { error: { code: '400', message: '当前对话达到上下文容量上限，请稍后重试或创建新对话。' } }
+    const en = {
+      error: {
+        code: '400',
+        message: 'This conversation has reached its limit. Try again later or start a new chat.',
+      },
+    }
+    expect(isContextOverflowPayload(zh)).toBe(true)
+    expect(isContextOverflowPayload(en)).toBe(true)
+    const normalized = normalizeContextOverflowPayload(zh)
+    expect((normalized?.error as { code: string }).code).toBe('context_length_exceeded')
+  })
+
+  it('keeps known gateway codes ahead of the text fallback', () => {
+    const echoed = {
+      type: 'error',
+      error: {
+        type: 'BadRequest',
+        code: 'invalid_prompt',
+        message: 'Invalid prompt: 当前对话达到上下文容量上限，请稍后重试或创建新对话。',
+      },
+    }
+    expect(isContextOverflowPayload(echoed)).toBe(false)
+    expect(normalizeContextOverflowPayload(echoed)).toBeNull()
+    expect(isContextOverflowPayload({
+      error: { code: 'context_length_exceeded', message: '当前对话达到上下文容量上限' },
+    })).toBe(false)
+  })
+
+  it('leaves unrelated errors alone', () => {
+    expect(isContextOverflowPayload({
+      type: 'error',
+      error: { type: 'BadRequest', code: '400', message: 'Request failed.' },
+    })).toBe(false)
+    expect(contextOverflowMessage({ error: { message: '当前对话排队中，请稍后重试' } })).toBeNull()
+    expect(rewriteContextOverflowBody('{"error":{"message":"boom"}}')).toBeNull()
+  })
+
+  it('adds a client-recognizable phrase when only a localized message survives', () => {
+    const message = contextOverflowMessage({
+      error: { message: '当前对话达到上下文容量上限，请稍后重试或创建新对话。' },
+    })
+    expect(message).toContain('Input exceeds the context window of this model.')
+  })
+
+  it('rewrites an SSE data line, preserving the envelope and a trailing CR', () => {
+    const line = `data: ${JSON.stringify(structured)}`
+    const out = rewriteContextOverflowSseLine(line)
+    expect(out).toContain('"code":"context_length_exceeded"')
+    expect(out).toContain('"type":"invalid_request_error"')
+    expect(out).not.toContain('OverLimitRequestBody')
+    expect(out.startsWith('data: ')).toBe(true)
+    expect(rewriteContextOverflowSseLine(`${line}\r`).endsWith('\r')).toBe(true)
+  })
+
+  it('leaves event lines, comments and unrelated data untouched', () => {
+    expect(rewriteContextOverflowSseLine('event: error')).toBe('event: error')
+    expect(rewriteContextOverflowSseLine(': keep-alive')).toBe(': keep-alive')
+    expect(rewriteContextOverflowSseLine('data: {"choices":[]}')).toBe('data: {"choices":[]}')
+  })
+
+  it('rewrites a non-stream JSON body and reports messages from bodies and plain text', () => {
+    const body = JSON.stringify({ error: structured.error })
+    const out = rewriteContextOverflowBody(body)
+    expect(out).not.toBeNull()
+    expect(out).toContain('"code":"context_length_exceeded"')
+    expect(out).toContain('"type":"invalid_request_error"')
+    expect(contextOverflowMessageFromBody(body)).toContain('maximum context length')
+    expect(contextOverflowMessageFromBody('当前对话达到上下文容量上限，请稍后重试或创建新对话。'))
+      .toBe('当前对话达到上下文容量上限，请稍后重试或创建新对话。')
+    expect(contextOverflowMessageFromBody('plain failure')).toBeNull()
+  })
+
+  it('reads error.code out of a JSON body', () => {
+    expect(errorCodeFromText('{"error":{"code":"400","message":"x"}}')).toBe('400')
+    expect(errorCodeFromText('{"error":{"message":"x"}}')).toBeUndefined()
+    expect(errorCodeFromText('plain failure')).toBeUndefined()
   })
 })
 

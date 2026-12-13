@@ -63,6 +63,7 @@ src/client/*                  浏览器侧卡片和侧边栏页
 - `accessToken` 的有效期靠 `src/ttl.ts` 学。上界样本是签发后被 401 的时间，下界样本是活得更久仍被接受的时间。提前量取 TTL/3，夹在 2 到 10 分钟。主动刷新有 5 分钟闸门（`shouldRefresh`）。401 恢复、剩余不到 60 秒、TTL 短于闸门时必须放行。闸门只能写在 `accessToken()` 里，不能写进 `refresh()`，否则 401 重试拿不到新令牌。
 - 有在飞请求的账号不换令牌。后台巡检先记待办，`shim` 的 `onAccountIdle` 在槽位归零时补刷。请求路径有旧令牌就用旧的，真过期才最多等 10 秒（`AUTH_WAIT_FOR_REFRESH_MS`）。旧令牌仍有效时不要加等待。
 - 401 时等 5 秒，刷新后再重试，最多 5 次（`shim.ts` 的 `AUTH_RETRY_*`）。长回合中途令牌过期很常见，不要改成立刻判死。测试里用 `DEVECO_AUTH_RETRY_DELAY_MS` 把等待压到几毫秒。
+- 上下文溢出认 `error.type=OverLimitRequestBody` 与本地化上限文案（判定顺序：type → 已知 gateway code → 文案），流式逐行改写、非流式改写错误体成 `context_length_exceeded`；文案必须带 pi-ai 能识别的英文短语（原文没有时补 `Input exceeds the context window...`），归类 `context` 不换号。细节见 `docs/PROTOCOL.md` 第 7 节。
 - 失败时不覆盖真实错误。`shim.ts` 只有在没有账号被试过时才报 `no usable DevEco account`。其他情况保留第一次的错误。
 - 连接层失败先原地重试（`NETWORK_RETRY_MAX`）。只有一个账号时换号等于失败。
 - 失败记进 `stats.recentFailures` 滚动列表（`/doctor` 的 `recent-failures`）。只留最后一次，几分钟前的故障就查不到了。
