@@ -27,11 +27,10 @@ import {
   HIDDEN_MODEL_IDS,
 } from './config.ts'
 import {
-  backfillParams,
+  FIXED_THINKING,
   HIDDEN_MODELS,
   mergeModelLists,
   type DevecoModelInfo,
-  type DevecoModelThinking,
   type DevecoCatalog,
 } from './catalog.ts'
 import type { DevecoAccountStore } from './auth.ts'
@@ -39,12 +38,10 @@ import type { DevecoAccountStore } from './auth.ts'
 /** 一个 `model_configs[]` 条目。 */
 export interface ModelConfigEntry {
   model_id?: unknown
-  thinking_mode?: unknown
   input_modalities?: unknown
   context_window?: unknown
   output?: unknown
   tool_call_mode?: unknown
-  reasoning_effort?: unknown
 }
 
 /** 一个 `inner_models[]` 分组。 */
@@ -107,30 +104,6 @@ export function parseTokenCount(value: unknown): number | undefined {
   return Math.max(1, Math.floor(amount * multiplier))
 }
 
-/**
- * 解析上游的 `reasoning_effort`：可能是 `{"level":[...],"default":"..."}` 的 JSON 文本，
- * 也可能是更老的纯数组。解析不出来就当「没声明档位」。
- */
-export function parseReasoningEfforts(raw: unknown): DevecoModelThinking | undefined {
-  if (typeof raw !== 'string' || raw.trim() === '') return undefined
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-  if (Array.isArray(parsed)) {
-    const levels = stringList(parsed)
-    return levels.length === 0 ? undefined : { levels }
-  }
-  if (typedObject(parsed) === undefined) return undefined
-  const value = typedObject(parsed) as { level?: unknown; default?: unknown }
-  const levels = stringList(value.level)
-  if (levels.length === 0) return undefined
-  const fallback = typeof value.default === 'string' && levels.includes(value.default) ? value.default : undefined
-  return fallback === undefined ? { levels } : { levels, default: fallback }
-}
-
 function typedObject(value: unknown): object | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined
 }
@@ -153,20 +126,6 @@ export function expandSuspiciousCount(value: number | undefined, floor: number):
   return value < floor ? value * 1024 : value
 }
 
-/**
- * 上游 `thinking_mode`（`on` / `off` / `configurable`）→ 这个模型要不要宣告思考能力。
- *
- * 以前只认 `'on'`，于是 `configurable` 的内层模型（`deepseek-v4.1-flash-1017`、`glm-5.2`）
- * 在 DSH 里被当成「不思考的模型」：不但没有思考强度选择器，连 `chat_template_kwargs`
- * 都不发。实测这两个模型默认就思考，而且接受 `reasoning_effort` 档位。
- */
-export function isThinkingMode(raw: unknown): boolean {
-  if (raw === true) return true
-  if (typeof raw !== 'string') return false
-  const value = raw.trim().toLowerCase()
-  return value === 'on' || value === 'configurable'
-}
-
 /** 一条 `model_configs` 条目 → 目录项；无法识别时 undefined。 */
 export function toModelInfo(entry: ModelConfigEntry): DevecoModelInfo | undefined {
   const wireId = typeof entry.model_id === 'string' ? entry.model_id.trim() : ''
@@ -181,12 +140,12 @@ export function toModelInfo(entry: ModelConfigEntry): DevecoModelInfo | undefine
     contextWindow: windows ?? 0,
     maxTokens: maxTokens ?? 0,
     supportsImages: modalities.includes('image'),
+    // 档位不随上游模型声明变化：所有模型统一 low/medium/high/max + Off。
+    reasoning: true,
+    thinking: { ...FIXED_THINKING, levels: [...FIXED_THINKING.levels] },
   }
   if (windows !== undefined) info.contextWindowKnown = true
-  if (isThinkingMode(entry.thinking_mode)) info.reasoning = true
   if (entry.tool_call_mode === 'tool_calls') info.toolCall = true
-  const thinking = parseReasoningEfforts(entry.reasoning_effort)
-  if (thinking !== undefined) info.thinking = thinking
   return info
 }
 
@@ -331,7 +290,7 @@ export async function discoverModels(
         continue
       }
       const fetched = await fetchModelConfig(resolved.accessToken, signal)
-      const models = backfillParams(fetched.models)
+      const models = fetched.models
       sets.push([...models])
       perAccount.push({ id, models: models.length, errors: [] })
     } catch (error: unknown) {

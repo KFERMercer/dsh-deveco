@@ -11,7 +11,7 @@ import { createProvider } from '@earendil-works/pi-ai'
 import type { Api, Model, Provider, ThinkingLevelMap } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { resolveRetryPolicy, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
@@ -73,6 +73,36 @@ export interface DevecoAdapterOptions {
 export interface DevecoAdapter {
   adapter: PiAiAdapter
   invalidate: () => void
+}
+
+/** 「默认」档：不发送 `reasoning_effort`，让上游用自己的默认值。 */
+export const DEFAULT_REASONING_EFFORT = 'default'
+
+/** 在模型自己的档位列表前插入「默认」档，不改变 pi-ai 的线级档位映射。 */
+export function addDefaultEffort(info: LlmResolvedModelInfo): LlmResolvedModelInfo {
+  if (info.reasoning === undefined) return info
+  const efforts = info.reasoning.efforts.filter(effort => String(effort.id) !== DEFAULT_REASONING_EFFORT)
+  return {
+    ...info,
+    reasoning: {
+      ...info.reasoning,
+      efforts: [
+        {
+          id: ReasoningEffortId(DEFAULT_REASONING_EFFORT),
+          name: 'Default',
+          description: 'Do not send reasoning_effort; use the server default.',
+        },
+        ...efforts,
+      ],
+    },
+  }
+}
+
+/** 把「默认」档翻译成「不带档位」，其余档位原样返回。 */
+export function stripDefaultEffort(options: GenerateOptions): GenerateOptions {
+  return options.reasoningEffort === DEFAULT_REASONING_EFFORT
+    ? { ...options, reasoningEffort: undefined }
+    : options
 }
 
 /** pi-ai 认的档位，按由弱到强排列。 */
@@ -229,14 +259,31 @@ class DevecoPiAiAdapter extends PiAiAdapter {
    * 只有该模型自己的档位表里确实有这个默认值时，才写 `defaultEffort`。
    */
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    const info = await super.resolveModel(provider, model, signal)
+    const info = addDefaultEffort(await super.resolveModel(provider, model, signal))
     const entry = this.catalog.find(model)
     const wanted = entry?.thinking?.default
     if (wanted === undefined || info.reasoning === undefined) return info
-    if (!info.reasoning.efforts.some(effort => effort.id === wanted)) return info
+    if (!info.reasoning.efforts.some(effort => String(effort.id) === wanted)) return info
     return {
       ...info,
       reasoning: { ...info.reasoning, defaultEffort: ReasoningEffortId(wanted) },
     }
+  }
+
+  override async prepareCall(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): ReturnType<PiAiAdapter['prepareCall']> {
+    const prepared = await super.prepareCall(provider, model, signal)
+    return {
+      ...prepared,
+      model: addDefaultEffort(prepared.model),
+      stream: options => prepared.stream(stripDefaultEffort(options)),
+    }
+  }
+
+  override stream(options: GenerateOptions) {
+    return super.stream(stripDefaultEffort(options))
   }
 }

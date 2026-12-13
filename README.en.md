@@ -1,9 +1,9 @@
 # dsh-deveco
 
 A DeepSeek Harness plugin that puts **Huawei DevEco Code (CodeGenie MaaS)** behind the
-DSH model picker: sign in once with a Huawei account and use GLM-5.1 / GLM-5.3 / Qwen
-vision models inside DSH — with multi-account rotation, a live model catalog, a daily
-check-in and a local usage ledger.
+DSH model picker: sign in once with a Huawei account and use whatever models the upstream
+catalog publishes — with multi-account rotation, a live model catalog, a daily check-in
+and a local usage ledger.
 
 > Unofficial. Not affiliated with Huawei or DeepSeek. It reuses the protocol DevEco
 > Code's own client already speaks; upstream may change or tighten it at any time.
@@ -15,7 +15,7 @@ check-in and a local usage ledger.
 | **Huawei sign-in** | Browser authorization with a loopback callback (`127.0.0.1:10101 / 34567–34570`). No CLI, no API key. A pasted `jwtToken` also works. |
 | **Multi-account** | One credential doc per profile, per-account refresh (single-flight + generation guard), pause / pin / rename / remove, automatic failover to another account on errors. |
 | **Live model catalog** | Pulled from `codeGenie/modelConfig` at startup and hourly, merged across accounts; an allowlist narrows what the pickers offer. |
-| **Thinking effort** | Per-model tiers (deepseek-v4.1-flash: Low/High/Max, glm-5.2: High/Max), default High, plus Off to really stop thinking. |
+| **Thinking effort** | Every model offers Default (no effort sent, server default), Low / Medium / High / Max, and Off to disable thinking, regardless of what upstream declares. |
 | **Daily check-in** | DevEco exposes no points or claim endpoint (see [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6), so the check-in is a real daily probe: fetch each account's catalog, record the result, keep a streak, and mark a rejected credential for re-login. |
 | **Local usage ledger** | Requests and tokens, aggregated by day / account / model. |
 | **Request normalisation** | Role enum, `tool_choice` enum, output-cap clamp, effort snapping, explicit thinking request, vision rerouting. |
@@ -33,22 +33,16 @@ Restart DSH, then open **Settings → Plugins → DSH DevEco Connect** and sign 
 
 ## Thinking effort
 
-The picker offers thinking tiers **per model**, from that model's own capability:
+No matter what models upstream publishes, the picker always offers
+**Default / Low / Medium / High / Max**, defaults to High, and provides **Off** to disable
+thinking:
 
-| Model | Tiers | Default |
-|---|---|---|
-| `deepseek-v4.1-flash-1017` | Low / High / Max + Off | High |
-| `glm-5.2` | High / Max + Off | High |
-
-- **Only distinct tiers are listed.** Upstream accepts a longer enum but collapses it:
-  deepseek maps `minimal→low`, `medium/high/xhigh→high`, `ultra/max→max`; glm-5.2 maps
-  `low/medium→high`, `xhigh→max`. Listing the collapsed aliases would let a user switch
-  tiers with no visible effect. Measurements: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §4.
-- **Default is High** — sent explicitly instead of relying on the upstream default.
-- **Off really disables thinking**: it sends `reasoning_effort: "none"`, which was measured
-  to drive `reasoning_tokens` to zero. Off is only offered for models that accept it.
-- **A thinking model with no tier list** (e.g. GLM-5.1, which only declares
-  `thinking_mode: on`) shows no tier selector — upstream publishes no enum for it.
+- **Default (server default)**: sends no `reasoning_effort`, so upstream uses its own default.
+- **Four fixed tiers**: `low` / `medium` / `high` / `max`; the upstream
+  `reasoning_effort` declaration is neither read nor required.
+- **Off is always available**: it sends `reasoning_effort: "none"` to really stop thinking.
+- The same tier list applies to every model in the catalog, so new models need no code or
+  configuration change.
 
 ## Configure
 

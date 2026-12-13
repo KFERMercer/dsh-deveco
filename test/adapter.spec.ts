@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { piModelFor, thinkingFields } from '../src/adapter.ts'
+import { addDefaultEffort, piModelFor, stripDefaultEffort, thinkingFields } from '../src/adapter.ts'
 import { DEVECO_OUTPUT_CEILING } from '../src/config.ts'
 import type { DevecoModelInfo } from '../src/catalog.ts'
 
@@ -110,5 +110,41 @@ describe('thinkingFields', () => {
   it('maps off to the disabling wire value when the model supports it', () => {
     expect(thinkingFields(['high', 'max'], 'none').thinkingLevelMap?.off).toBe('none')
     expect(thinkingFields(['high', 'max']).thinkingLevelMap?.off).toBeNull()
+  })
+})
+
+describe('addDefaultEffort', () => {
+  it('prepends a Default effort and keeps the existing default', () => {
+    const resolved = {
+      provider: 'deveco',
+      id: 'm',
+      name: 'M',
+      inputModalities: ['text'],
+      reasoning: {
+        efforts: [
+          { id: 'off', name: 'Off' },
+          { id: 'low', name: 'Low' },
+        ],
+        defaultEffort: 'low',
+      },
+    } as never
+    const next = addDefaultEffort(resolved)
+    expect(next.reasoning?.efforts.map(effort => String(effort.id))).toEqual(['default', 'off', 'low'])
+    expect(next.reasoning?.efforts[0]?.name).toBe('Default')
+    expect(next.reasoning?.defaultEffort).toBe('low')
+  })
+
+  it('leaves a non-reasoning model untouched', () => {
+    const resolved = { provider: 'deveco', id: 'm', name: 'M', inputModalities: ['text'] } as never
+    expect(addDefaultEffort(resolved)).toBe(resolved)
+  })
+})
+
+describe('stripDefaultEffort', () => {
+  it('drops the effort only for the Default tier', () => {
+    const withDefault = { provider: 'deveco', model: 'm', messages: [], reasoningEffort: 'default' } as never
+    const withHigh = { provider: 'deveco', model: 'm', messages: [], reasoningEffort: 'high' } as never
+    expect(stripDefaultEffort(withDefault).reasoningEffort).toBeUndefined()
+    expect(stripDefaultEffort(withHigh).reasoningEffort).toBe('high')
   })
 })

@@ -21,7 +21,6 @@ import {
   DEFAULT_MAX_QUEUE,
   DEFAULT_QUEUE_COOLDOWN_MS,
   DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
-  DEFAULT_VISION_MODEL,
   envNumber,
   exposedModelId,
   upstreamModelId,
@@ -212,13 +211,15 @@ export function contextForModel(
 ): { info?: DevecoModelInfo; ctx: NormalizeContext } {
   const info = catalog.find(requestedModel)
   const wireId = info?.wireId ?? upstreamModelId(requestedModel)
+  const visionModel = process.env.DEVECO_VISION_MODEL?.trim()
+    || catalog.current().find(model => model.supportsImages)?.wireId
   const ctx: NormalizeContext = {
     model: wireId,
     ...info?.thinking === undefined ? {} : { levels: info.thinking.levels },
     ...info?.thinking?.offLevel === undefined ? {} : { offLevel: info.thinking.offLevel },
     ...info?.reasoning === true ? { reasoning: true } : {},
     textOnly: info !== undefined && info.supportsImages !== true,
-    visionModel: process.env.DEVECO_VISION_MODEL?.trim() || DEFAULT_VISION_MODEL,
+    ...visionModel === undefined ? {} : { visionModel },
   }
   return info === undefined ? { ctx } : { info, ctx }
 }

@@ -4,24 +4,12 @@
  * **目录只放上游给的东西。** 唯一来源是动态发现（`discovery.ts` → `codeGenie/modelConfig`）：
  * 启动时、每小时、以及卡片上「刷新模型」各拉一次，取所有成功账号的并集。
  * 上游没返回的模型就是没有，未登录时目录为空 —— 不拿一份历史名单冒充「可用模型」。
- *
- * `FALLBACK_PARAMS` 因此**不往目录里塞模型**，只是一张按上游 id 的参数表，给发现到的
- * 模型补 `contextWindow` / `maxTokens` / 视觉能力。上游有时不给这些字段，而写错的
- * `maxTokens` 会让每个请求直接失败。
+ * 上下文窗口、输出上限与视觉能力取上游字段；思考档位固定为 low/medium/high/max + Off。
  *
  * @module dsh-deveco/catalog
  */
 
-import {
-  channelLimitsFor,
-  DEFAULT_CONTEXT_WINDOW,
-  DEVECO_OUTPUT_CEILING,
-  DEFAULT_MAX_TOKENS,
-  DEFAULT_VISION_MODEL,
-  exposedModelId,
-  HIDDEN_MODEL_IDS,
-  upstreamModelId,
-} from './config.ts'
+import { exposedModelId, HIDDEN_MODEL_IDS, upstreamModelId } from './config.ts'
 
 /** 上游声明的思考强度。 */
 export interface DevecoModelThinking {
@@ -38,24 +26,18 @@ export interface DevecoModelThinking {
   offLevel?: string
 }
 
-/**
- * 每个模型**真正有区别**的思考档位（2026-11-20 实测，映射表见 `docs/PROTOCOL.md` §4）。
- *
- * 上游其实接受更长的枚举（DeepSeek 还收 `minimal|medium|xhigh|ultra`，GLM-5.2 还收
- * `minimal|low|medium|xhigh`），但多出来的值都会被上游折叠到同一档：
- *
- * - DeepSeek V4.1 Flash：`minimal→low`、`medium/high/xhigh→high`、`ultra/max→max`
- *   → 真正有区别的只有 **low / high / max**；
- * - GLM-5.2：`minimal` 等于放弃思考、`low/medium→high`、`xhigh→max`
- *   → 真正有区别的只有 **high / max**。
- *
- * 只暴露有区别的档位，选择器里就不会出现「选了什么都没变」的选项。
- */
-export const DEEPSEEK_THINKING_LEVELS = ['low', 'high', 'max'] as const
-export const GLM52_THINKING_LEVELS = ['high', 'max'] as const
+/** 所有模型统一提供的思考档位。 */
+export const FIXED_THINKING_LEVELS = ['low', 'medium', 'high', 'max'] as const
 
-/** 关闭思考在上游线上的取值。实测 DeepSeek 与 GLM-5.2 都接受，reasoning_tokens 归零。 */
+/** 「关闭思考」在上游线上的取值。 */
 export const THINKING_OFF_LEVEL = 'none'
+
+/** 固定档位表：不随上游下发的模型声明变化。 */
+export const FIXED_THINKING: DevecoModelThinking = {
+  levels: [...FIXED_THINKING_LEVELS],
+  default: 'high',
+  offLevel: THINKING_OFF_LEVEL,
+}
 
 /** 一个暴露给 DSH 的模型。 */
 export interface DevecoModelInfo {
@@ -79,78 +61,6 @@ export interface DevecoModelInfo {
   /** 不在上游目录里、但确实能调的隐藏模型。 */
   hidden?: boolean
 }
-
-/**
- * 参数表（**不是**模型名单）。
- *
- * 只给**发现到的**模型补参数，绝不会因为这里有条目就把模型塞进目录。
- */
-export const FALLBACK_PARAMS: readonly DevecoModelInfo[] = [
-  {
-    id: 'GLM-5.1-DevEco',
-    wireId: 'GLM-5.1',
-    name: 'GLM-5.1-DevEco',
-    contextWindow: 170_000,
-    contextWindowKnown: true,
-    maxTokens: 32_000,
-    supportsImages: false,
-    reasoning: true,
-    toolCall: true,
-  },
-  {
-    id: 'GLM-5.3-DevEco',
-    wireId: 'GLM-5.3',
-    name: 'GLM-5.3-DevEco',
-    contextWindow: 170_000,
-    contextWindowKnown: true,
-    maxTokens: 32_000,
-    supportsImages: false,
-    reasoning: true,
-    toolCall: true,
-    thinking: { levels: ['low', 'high', 'max'], default: 'high' },
-  },
-  {
-    id: DEFAULT_VISION_MODEL,
-    wireId: DEFAULT_VISION_MODEL,
-    name: 'Qwen3.5 397B (视觉)',
-    contextWindow: DEFAULT_CONTEXT_WINDOW,
-    maxTokens: DEFAULT_MAX_TOKENS,
-    supportsImages: true,
-  },
-  // 上游对这两个模型有时不给 `output`：不补的话输出上限会退到很小的兜底值，
-  // 长回答/推理会在中途被截断（而上下文窗口明明是 1M）。
-  {
-    id: 'glm-5.2',
-    wireId: 'glm-5.2',
-    name: 'glm-5.2',
-    contextWindow: 202_752,
-    contextWindowKnown: true,
-    maxTokens: DEVECO_OUTPUT_CEILING,
-    supportsImages: false,
-    // 上游只给 `thinking_mode: "configurable"`；档位按官方映射表折叠后的实测差别补。
-    reasoning: true,
-    thinking: {
-      levels: [...GLM52_THINKING_LEVELS],
-      default: 'high',
-      offLevel: THINKING_OFF_LEVEL,
-    },
-  },
-  {
-    id: 'deepseek-v4.1-flash-1017',
-    wireId: 'deepseek-v4.1-flash-1017',
-    name: 'deepseek-v4.1-flash-1017',
-    contextWindow: 1_048_576,
-    contextWindowKnown: true,
-    maxTokens: DEVECO_OUTPUT_CEILING,
-    supportsImages: true,
-    reasoning: true,
-    thinking: {
-      levels: [...DEEPSEEK_THINKING_LEVELS],
-      default: 'high',
-      offLevel: THINKING_OFF_LEVEL,
-    },
-  },
-]
 
 /**
  * 隐藏模型：上游目录里没有，但确实能调。
@@ -251,34 +161,4 @@ function richerThan(a: DevecoModelInfo, b: DevecoModelInfo): boolean {
   if ((a.contextWindow > 0) !== (b.contextWindow > 0)) return a.contextWindow > 0
   if ((a.maxTokens > 0) !== (b.maxTokens > 0)) return a.maxTokens > 0
   return a.supportsImages && !b.supportsImages
-}
-
-/**
- * 用参数表给**发现结果**补 0 值字段。
- *
- * 顺序必须是「先合并发现结果 → 再补参数」：反过来会让参数表里的占位值压过上游真值。
- */
-export function backfillParams(
-  discovered: readonly DevecoModelInfo[],
-  params: readonly DevecoModelInfo[] = FALLBACK_PARAMS,
-): readonly DevecoModelInfo[] {
-  return discovered.map(model => {
-    const fallback = params.find(entry => entry.wireId.toLowerCase() === model.wireId.toLowerCase())
-    if (fallback === undefined) return model
-    const channel = channelLimitsFor(model.wireId)
-    const next: DevecoModelInfo = {
-      ...model,
-      name: model.name === '' || model.name === model.wireId ? fallback.name : model.name,
-      contextWindow: model.contextWindowKnown === true && model.contextWindow > 0
-        ? model.contextWindow
-        : channel?.context ?? fallback.contextWindow,
-      contextWindowKnown: model.contextWindowKnown === true || channel !== undefined || fallback.contextWindowKnown === true,
-      maxTokens: model.maxTokens > 0 ? model.maxTokens : channel?.output ?? fallback.maxTokens,
-      supportsImages: model.supportsImages || fallback.supportsImages,
-      ...model.reasoning === undefined && fallback.reasoning === true ? { reasoning: true } : {},
-      ...model.toolCall === undefined && fallback.toolCall === true ? { toolCall: true } : {},
-      ...model.thinking === undefined && fallback.thinking !== undefined ? { thinking: fallback.thinking } : {},
-    }
-    return next
-  })
 }

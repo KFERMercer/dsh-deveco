@@ -12,7 +12,7 @@ import {
   routeVision,
   snapEffort,
 } from '../src/normalize.ts'
-import { DEFAULT_VISION_MODEL, DEVECO_GLM_OUTPUT_LIMIT, DEVECO_OUTPUT_CEILING } from '../src/config.ts'
+import { DEVECO_OUTPUT_CEILING } from '../src/config.ts'
 
 describe('normalizeDeveloperRole', () => {
   it('rewrites developer messages to system', () => {
@@ -45,7 +45,7 @@ describe('normalizeMaxTokens', () => {
 
   it('clamps to the channel output cap', () => {
     const result = normalizeMaxTokens({ max_tokens: 131_072 }, 'GLM-5.3')
-    expect(result.body.max_tokens).toBe(DEVECO_GLM_OUTPUT_LIMIT)
+    expect(result.body.max_tokens).toBe(DEVECO_OUTPUT_CEILING)
     expect(result.changed).toBe(true)
   })
 
@@ -212,10 +212,10 @@ describe('vision routing', () => {
   it('reroutes a text-only model and drops tools', () => {
     const result = routeVision(
       { model: 'GLM-5.1', messages: [image], tools: [{ type: 'function', function: { name: 'a' } }], tool_choice: 'auto' },
-      { model: 'GLM-5.1', textOnly: true },
+      { model: 'GLM-5.1', textOnly: true, visionModel: 'vision-model' },
       'GLM-5.1',
     )
-    expect(result.body.model).toBe(DEFAULT_VISION_MODEL)
+    expect(result.body.model).toBe('vision-model')
     expect('tools' in result.body).toBe(false)
     expect('tool_choice' in result.body).toBe(false)
   })
@@ -223,6 +223,16 @@ describe('vision routing', () => {
   it('replaces historical images with a placeholder when the current turn has none', () => {
     const result = routeVision(
       { model: 'GLM-5.1', messages: [image, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'go on' }] },
+      { model: 'GLM-5.1', textOnly: true },
+      'GLM-5.1',
+    )
+    expect(result.notes).toContain('images-placeholdered')
+    expect(JSON.stringify(result.body.messages)).toContain('[图片]')
+  })
+
+  it('falls back to a placeholder when the catalog declares no vision model', () => {
+    const result = routeVision(
+      { model: 'GLM-5.1', messages: [image] },
       { model: 'GLM-5.1', textOnly: true },
       'GLM-5.1',
     )
@@ -247,7 +257,7 @@ describe('normalizeChatBody', () => {
       tools: [{ type: 'function', function: { name: 'read' } }],
     }, { model: 'GLM-5.3', levels: ['low', 'high', 'max'], reasoning: true })
     expect(result.body.messages).toEqual([{ role: 'system', content: 'sys' }])
-    expect(result.body.max_tokens).toBe(DEVECO_GLM_OUTPUT_LIMIT)
+    expect(result.body.max_tokens).toBe(DEVECO_OUTPUT_CEILING)
     expect(result.body.reasoning_effort).toBe('high')
     expect(result.body.tool_choice).toBe('required')
     expect(result.body.chat_template_kwargs).toEqual({ enable_thinking: true })

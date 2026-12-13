@@ -17,7 +17,7 @@
  * @module dsh-deveco/normalize
  */
 
-import { channelLimitsFor, DEFAULT_VISION_MODEL, outputCeiling } from './config.ts'
+import { outputCeiling } from './config.ts'
 
 /** pi-ai 的标准档位，按由弱到强排列。 */
 export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -39,7 +39,7 @@ export interface NormalizeContext {
   reasoning?: boolean
   /** 纯文本模型（收到图片要改路由）。 */
   textOnly?: boolean
-  /** 视觉模型 id（默认 `DEFAULT_VISION_MODEL`）。 */
+  /** 视觉模型 id（默认取目录里第一个支持图片的模型）。 */
   visionModel?: string
 }
 
@@ -87,7 +87,7 @@ export function normalizeMaxTokens(body: Record<string, unknown>, model: string)
   delete next.max_completion_tokens
   if (completion !== undefined) changed = true
   if (typeof completion === 'number' && next.max_tokens === undefined) next.max_tokens = completion
-  const cap = channelLimitsFor(model)?.output ?? outputCeiling()
+  const cap = outputCeiling()
   if (typeof next.max_tokens === 'number' && next.max_tokens > cap) {
     next.max_tokens = cap
     changed = true
@@ -356,16 +356,19 @@ export function routeVision(
 ): NormalizedBody {
   if (ctx.textOnly !== true) return { body, changed: false, notes: [] }
   if (currentTurnHasImage(body.messages)) {
+    // 目录里没有声明支持图片的模型时，不能把请求改到一个不存在的路由上；
+    // 退化成占位符，至少不让整轮请求 403。
+    if (ctx.visionModel === undefined) return replaceImagesWithPlaceholder(body)
     const next: Record<string, unknown> = {
       ...body,
-      model: ctx.visionModel ?? DEFAULT_VISION_MODEL,
+      model: ctx.visionModel,
     }
     delete next.tools
     delete next.tool_choice
     return { body: next, changed: true, notes: ['vision-rerouted'] }
   }
   if (!hasImageContent(body.messages)) return { body, changed: false, notes: [] }
-  if (currentModel === (ctx.visionModel ?? DEFAULT_VISION_MODEL)) return { body, changed: false, notes: [] }
+  if (ctx.visionModel !== undefined && currentModel === ctx.visionModel) return { body, changed: false, notes: [] }
   return replaceImagesWithPlaceholder(body)
 }
 

@@ -1,20 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   fetchModelConfig,
-  isThinkingMode,
   parseModelConfig,
-  parseReasoningEfforts,
   parseTokenCount,
   toModelInfo,
 } from '../src/discovery.ts'
-import {
-  backfillParams,
-  DEEPSEEK_THINKING_LEVELS,
-  filterEnabledModels,
-  GLM52_THINKING_LEVELS,
-  HIDDEN_MODELS,
-  mergeModelLists,
-} from '../src/catalog.ts'
+import { filterEnabledModels, HIDDEN_MODELS, mergeModelLists } from '../src/catalog.ts'
 
 describe('parseTokenCount', () => {
   it('keeps plain numbers as tokens', () => {
@@ -76,45 +67,6 @@ const GROUP = {
   ],
 }
 
-describe('parseReasoningEfforts', () => {
-  it('reads the level/default JSON form', () => {
-    expect(parseReasoningEfforts('{"level":["low","high"],"default":"high"}')).toEqual({
-      levels: ['low', 'high'],
-      default: 'high',
-    })
-  })
-
-  it('accepts the legacy plain-array form', () => {
-    expect(parseReasoningEfforts('["low","high"]')).toEqual({ levels: ['low', 'high'] })
-  })
-
-  it('drops a default that is not in the level list', () => {
-    expect(parseReasoningEfforts('{"level":["low"],"default":"max"}')).toEqual({ levels: ['low'] })
-  })
-
-  it('returns undefined for junk', () => {
-    expect(parseReasoningEfforts('not json')).toBeUndefined()
-    expect(parseReasoningEfforts(undefined)).toBeUndefined()
-    expect(parseReasoningEfforts('{"level":[]}')).toBeUndefined()
-  })
-})
-
-describe('isThinkingMode', () => {
-  it('treats both on and configurable as thinking-capable', () => {
-    expect(isThinkingMode('on')).toBe(true)
-    expect(isThinkingMode('configurable')).toBe(true)
-    expect(isThinkingMode(' CONFIGURABLE ')).toBe(true)
-    expect(isThinkingMode(true)).toBe(true)
-  })
-
-  it('rejects off and junk', () => {
-    expect(isThinkingMode('off')).toBe(false)
-    expect(isThinkingMode(undefined)).toBe(false)
-    expect(isThinkingMode('')).toBe(false)
-    expect(isThinkingMode(1)).toBe(false)
-  })
-})
-
 describe('toModelInfo', () => {
   it('maps a full entry', () => {
     expect(toModelInfo(GROUP.model_configs[0])).toEqual({
@@ -127,7 +79,7 @@ describe('toModelInfo', () => {
       supportsImages: false,
       reasoning: true,
       toolCall: true,
-      thinking: { levels: ['low', 'high', 'max'], default: 'high' },
+      thinking: { levels: ['low', 'medium', 'high', 'max'], default: 'high', offLevel: 'none' },
     })
   })
 
@@ -160,11 +112,11 @@ describe('toModelInfo', () => {
     expect(toModelInfo(GROUP.model_configs[2])?.supportsImages).toBe(true)
   })
 
-  it('treats the inner channel\'s "configurable" thinking mode as reasoning', () => {
-    // 实测上游内层模型给的就是这个值；以前只认 "on"，于是选择器里没有思考强度。
-    const info = toModelInfo({ model_id: 'glm-5.2', thinking_mode: 'configurable' })
-    expect(info?.reasoning).toBe(true)
-    expect(toModelInfo({ model_id: 'glm-5.2', thinking_mode: 'off' })?.reasoning).toBeUndefined()
+  it('gives every model the same fixed tiers regardless of its upstream declaration', () => {
+    const expected = { levels: ['low', 'medium', 'high', 'max'], default: 'high', offLevel: 'none' }
+    expect(toModelInfo({ model_id: 'glm-5.2' })?.thinking).toEqual(expected)
+    expect(toModelInfo({ model_id: 'glm-5.2', input_modalities: [] })?.thinking).toEqual(expected)
+    expect(toModelInfo({ model_id: 'some-new-model' })?.reasoning).toBe(true)
   })
 
   it('rejects an entry without a model id', () => {
@@ -231,57 +183,6 @@ describe('catalog helpers', () => {
     maxTokens: 32_000,
     supportsImages: false,
   }
-
-  it('backfills zeroed params from the table', () => {
-    const [filled] = backfillParams([glm51])
-    expect(filled?.contextWindow).toBe(170_000)
-    expect(filled?.maxTokens).toBe(32_000)
-    expect(filled?.reasoning).toBe(true)
-  })
-
-  it('backfills each configurable model its own distinct effort tiers', () => {
-    const cases: [string, readonly string[], string][] = [
-      ['deepseek-v4.1-flash-1017', DEEPSEEK_THINKING_LEVELS, 'high'],
-      ['glm-5.2', GLM52_THINKING_LEVELS, 'high'],
-    ]
-    for (const [wireId, levels, defaultLevel] of cases) {
-      const [filled] = backfillParams([{
-        id: wireId,
-        wireId,
-        name: wireId,
-        contextWindow: 0,
-        maxTokens: 0,
-        supportsImages: false,
-      }])
-      expect(filled?.reasoning).toBe(true)
-      expect(filled?.thinking?.levels).toEqual([...levels])
-      expect(filled?.thinking?.default).toBe(defaultLevel)
-      expect(filled?.thinking?.offLevel).toBe('none')
-    }
-  })
-
-  it('gives the two configurable models different tier lists', () => {
-    // 实测 GLM-5.2 没有 low（low 会折叠成 high），DeepSeek 有 —— 共用一份表就是错的。
-    expect([...DEEPSEEK_THINKING_LEVELS]).toEqual(['low', 'high', 'max'])
-    expect([...GLM52_THINKING_LEVELS]).toEqual(['high', 'max'])
-  })
-
-  it('keeps upstream-declared tiers instead of the fallback ones', () => {
-    const [filled] = backfillParams([{
-      id: 'GLM-5.3-DevEco',
-      wireId: 'GLM-5.3',
-      name: 'GLM-5.3-DevEco',
-      contextWindow: 0,
-      maxTokens: 0,
-      supportsImages: false,
-      thinking: { levels: ['low', 'high', 'max'], default: 'high' },
-    }])
-    expect(filled?.thinking?.levels).toEqual(['low', 'high', 'max'])
-  })
-
-  it('never injects a model that discovery did not return', () => {
-    expect(backfillParams([])).toEqual([])
-  })
 
   it('merges duplicates keeping the richer record', () => {
     const merged = mergeModelLists([[glm51], [glm53]])

@@ -45,7 +45,6 @@ import { DEVECO_VERSION } from './version.ts'
 export { DEVECO_PROVIDER, createDevecoAdapter, type DevecoAdapter } from './adapter.ts'
 export { createDevecoShim, type DevecoShim, type ShimStats } from './shim.ts'
 export {
-  FALLBACK_PARAMS,
   HIDDEN_MODELS,
   DevecoCatalog,
   filterEnabledModels,

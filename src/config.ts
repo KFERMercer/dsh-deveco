@@ -108,20 +108,11 @@ export const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) App
 /** 聊天请求里的客户端标识：`deveco-code@<version>`。 */
 export const DEVECO_CLIENT_TAG = `deveco-code@${DEVECO_VERSION}`
 
-/** GLM 渠道声明上限（低于智谱官方规格，以渠道为准）。 */
-export const DEVECO_GLM_CONTEXT_LIMIT = 170_000
-export const DEVECO_GLM_OUTPUT_LIMIT = 32_000
-
-/** 未声明上限时的兜底（上下文窗口）。 */
-export const DEFAULT_CONTEXT_WINDOW = 32_768
-/** 兜底的单次输出上限：只给「确实知道上限」的模型用（如视觉模型 8K）。 */
-export const DEFAULT_MAX_TOKENS = 8_192
-
 /**
  * 渠道级输出上限。
  *
  * 这是**输出**（max_tokens）的上限，和上下文窗口无关 —— 1M 上下文的模型也照样只能
- * 一次输出这么多。上游对 GLM 明确声明 32K；其余模型没有单独声明时按同一个上限处理。
+ * 一次输出这么多。上游没有单独声明时按这个统一上限处理。
  *
  * 为什么要有一个统一上限：pi-ai 在请求没带 `max_tokens` 时，直接拿模型描述里的
  * `maxTokens` 当上限（见 `openai-completions.js` 的 `ceiling`）。如果这里给了一个
@@ -159,9 +150,6 @@ export const DEVECO_EXPOSED_MODEL_IDS: Record<string, string> = {
   'GLM-5.3': 'GLM-5.3-DevEco',
 }
 
-/** 视觉模型：纯文本模型收到图片会被上游 403，需改路由到这条。 */
-export const DEFAULT_VISION_MODEL = 'Qwen3_5_397B_A17B_w8a8_single'
-
 /** 对外暴露的 id（`GLM-5.1` → `GLM-5.1-DevEco`）。幂等。 */
 export function exposedModelId(id: string): string {
   return DEVECO_EXPOSED_MODEL_IDS[id] ?? id
@@ -174,26 +162,6 @@ export function upstreamModelId(id: string): string {
     if (exposed.toLowerCase() === trimmed.toLowerCase()) return upstream
   }
   return trimmed
-}
-
-/** 该模型在渠道上声明的窗口/输出上限；未声明返回 undefined。 */
-export function channelLimitsFor(id: string): { context: number; output: number } | undefined {
-  const wire = upstreamModelId(id)
-  return DEVECO_MODEL_LIMITS[wire]
-}
-
-/**
- * 渠道声明上限表（按上游 wire id）。
- *
- * `output` 是**单次输出**上限，`context` 是上下文窗口。上游对 GLM 系声明
- * 170000/32000；deepseek 系未单独声明输出，按 `DEVECO_OUTPUT_CEILING` 处理。
- */
-export const DEVECO_MODEL_LIMITS: Record<string, { context: number; output: number }> = {
-  'GLM-5.1': { context: DEVECO_GLM_CONTEXT_LIMIT, output: DEVECO_GLM_OUTPUT_LIMIT },
-  'GLM-5.3': { context: DEVECO_GLM_CONTEXT_LIMIT, output: DEVECO_GLM_OUTPUT_LIMIT },
-  'GLM-5.2': { context: 202_752, output: DEVECO_OUTPUT_CEILING },
-  'deepseek-v4.1-flash-1017': { context: 1_048_576, output: DEVECO_OUTPUT_CEILING },
-  'deepseek-v4-flash': { context: 1_044_480, output: DEVECO_OUTPUT_CEILING },
 }
 
 /** 队列/并发默认值。上游同时只允许 1 个生成，超出的排队。 */
