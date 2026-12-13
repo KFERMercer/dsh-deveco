@@ -33,7 +33,7 @@ import {
   realpathSync,
   rmdirSync,
 } from 'node:fs'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /** 包内需要进 profile 的顶层文件（lib/ 之外）。 */
@@ -96,7 +96,9 @@ export function isLinkLike(path) {
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) return true
     // Windows junction 在 lstat 里也是目录，用 realpath 比对才能发现。
-    return realpathSync.native(path) !== resolve(path)
+    // 只比最后一层：父目录本身是符号链接（如 ~/.dsh -> /dsh）时整路径比对会误判。
+    const resolved = resolve(path)
+    return realpathSync.native(resolved) !== join(realpathSync.native(dirname(resolved)), basename(resolved))
   } catch {
     return false
   }
