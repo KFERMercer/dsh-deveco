@@ -1,6 +1,7 @@
 node_modules/
 coverage/
-# 构建产物 lib/ 已入库（GitHub 安装开箱即用，见 INSTALL.md）
+# 构建产物：由 pnpm build 生成，不入库。
+lib/
 *.log
 .DS_Store
 

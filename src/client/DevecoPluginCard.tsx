@@ -489,7 +489,6 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
       <header className={styles.header}>
         <div className={styles.headerMain}>
           <h2 className={styles.title}>{t('cardTitle')}</h2>
-          <p className={styles.subtitle}>{t('cardSubtitle')}</p>
         </div>
         <div className={styles.headerMeta}>
           {status === undefined ? (

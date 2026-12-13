@@ -12,7 +12,6 @@ export interface DevecoSettingsKey {
   panelTitle: string
   backToConversation: string
   cardTitle: string
-  cardSubtitle: string
   providerLabel: string
   statusLoading: string
   loadFailed: string
@@ -123,7 +122,6 @@ export const zh: DevecoSettingsKey = {
   panelTitle: 'DevEco Code',
   backToConversation: '返回对话',
   cardTitle: 'DevEco Code',
-  cardSubtitle: '华为 CodeGenie MaaS · GLM-5.1 / GLM-5.3 / Qwen 视觉',
   providerLabel: '供应商',
   statusLoading: '读取中…',
   loadFailed: '读取状态失败：{message}',
@@ -234,7 +232,6 @@ export const en: DevecoSettingsKey = {
   panelTitle: 'DevEco Code',
   backToConversation: 'Back to conversation',
   cardTitle: 'DevEco Code',
-  cardSubtitle: 'Huawei CodeGenie MaaS · GLM-5.1 / GLM-5.3 / Qwen vision',
   providerLabel: 'Provider',
   statusLoading: 'Loading…',
   loadFailed: 'Could not read the plugin status: {message}',

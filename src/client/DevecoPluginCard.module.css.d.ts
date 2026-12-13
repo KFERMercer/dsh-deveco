@@ -36,7 +36,6 @@ declare const styles: {
   readonly "signInBox": string
   readonly "signInLink": string
   readonly "signInPrompt": string
-  readonly "subtitle": string
   readonly "switchRow": string
   readonly "tabs": string
   readonly "title": string
