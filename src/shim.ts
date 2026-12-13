@@ -27,7 +27,7 @@ import {
   modelOutputCap,
   upstreamModelId,
 } from './config.ts'
-import type { DevecoAccountStore } from './auth.ts'
+import { REAL_NAME_REQUIRED_MESSAGE, REAL_NAME_UNVERIFIED_MESSAGE, type DevecoAccountStore } from './auth.ts'
 import type { DevecoAccountPool } from './account-pool.ts'
 import { filterEnabledModels, type DevecoCatalog, type DevecoModelInfo } from './catalog.ts'
 import { normalizeChatBody, type NormalizeContext } from './normalize.ts'
@@ -511,7 +511,26 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
     let attemptedAccounts = 0
 
     try {
-      for (let index = 0; index < MAX_ACCOUNT_ATTEMPTS; index += 1) {
+      // 实名门禁：存档未实名且复验未过（确认未实名，或查不到）的账号这轮跳过；
+      // 可分发账号全被拦时直接回明确提示，不拿上游的不透明失败空转重试。存档从未
+      // 学到实名状态的账号不在拦截之列。门禁只管推理分发，目录拉取/签到探测不受影响。
+      const gate = await store.realNameGate(controller.signal)
+      const dispatchable = await store.dispatchIds()
+      for (const id of gate.unverified) exclude.add(id)
+      for (const id of gate.unconfirmed) exclude.add(id)
+      const realNameBlockedAll = dispatchable.length > 0 && dispatchable.every(id => exclude.has(id))
+      if (realNameBlockedAll) {
+        lastError = {
+          kind: 'realname',
+          status: 400,
+          message: gate.unverified.size > 0 ? REAL_NAME_REQUIRED_MESSAGE : REAL_NAME_UNVERIFIED_MESSAGE,
+          retryable: false,
+          needsLogin: false,
+        }
+        stats.lastError = `realname: ${lastError.message}`
+        logger?.debug(`dsh-deveco: real-name gate blocked every dispatchable account (unverified ${gate.unverified.size}, unconfirmed ${gate.unconfirmed.size})`)
+      }
+      for (let index = 0; !realNameBlockedAll && index < MAX_ACCOUNT_ATTEMPTS; index += 1) {
         const ready = await pool.waitForFreeSlot(SLOT_WAIT_MS, controller.signal)
         if (!ready) {
           // 已经有真实错误时不要用「都很忙」覆盖它。
@@ -771,6 +790,8 @@ export function createDevecoShim(options: DevecoShimOptions): DevecoShim {
       if (!res.headersSent) {
         if (error.kind === 'context') {
           openAiError(res, error.status === 0 ? 400 : error.status, error.message, 'invalid_request_error', 'context_length_exceeded')
+        } else if (error.kind === 'realname') {
+          openAiError(res, 400, error.message, 'invalid_request_error')
         } else {
           openAiError(res, error.status === 0 ? 502 : error.status, error.message, error.kind)
         }

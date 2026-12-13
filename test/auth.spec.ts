@@ -504,3 +504,95 @@ describe('verifyJwtToken', () => {
     }
   })
 })
+
+describe('realNameGate', () => {
+  const UNVERIFIED_TOKEN = makeJwt({
+    userId: 'u-fr',
+    userName: 'unverified',
+    exp: Math.floor(Date.now() / 1000) + 86_400,
+    nationalCode: 'CN',
+    isRealName: false,
+  })
+  const UNKNOWN_TOKEN = makeJwt({
+    userId: 'u-unknown',
+    exp: Math.floor(Date.now() / 1000) + 86_400,
+  })
+
+  /** 打桩 jwToken/check 复验；verdict 为 'throw' 时模拟网络失败。 */
+  function stubVerdict(verdict: boolean | 'throw'): { calls: () => number } {
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls += 1
+      if (verdict === 'throw') throw new Error('offline')
+      return new Response(JSON.stringify({ status: true, userInfo: { realName: verdict } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    return { calls: () => calls }
+  }
+
+  it('flags a stored-unverified account after recheck confirms, and caches the verdict', async () => {
+    const store = tempStore()
+    await store.upsert(credential({ jwtToken: UNVERIFIED_TOKEN, isRealName: false }))
+    const original = globalThis.fetch
+    const stub = stubVerdict(false)
+    try {
+      const gate = await store.realNameGate()
+      expect([...gate.unverified]).toEqual(['u-fr'])
+      expect(gate.unconfirmed.size).toBe(0)
+      expect(stub.calls()).toBe(1)
+      await store.realNameGate()
+      expect(stub.calls()).toBe(1)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('lets the account through and persists the verdict when recheck says verified', async () => {
+    const store = tempStore()
+    await store.upsert(credential({ jwtToken: UNVERIFIED_TOKEN, isRealName: false }))
+    const original = globalThis.fetch
+    const stub = stubVerdict(true)
+    try {
+      const gate = await store.realNameGate()
+      expect(gate.unverified.size).toBe(0)
+      expect(gate.unconfirmed.size).toBe(0)
+      expect((await store.credential('u-fr'))?.isRealName).toBe(true)
+      await store.realNameGate()
+      expect(stub.calls()).toBe(1)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('marks the account unconfirmed when the recheck cannot be completed', async () => {
+    const store = tempStore()
+    await store.upsert(credential({ jwtToken: UNVERIFIED_TOKEN, isRealName: false }))
+    const original = globalThis.fetch
+    stubVerdict('throw')
+    try {
+      const gate = await store.realNameGate()
+      expect(gate.unverified.size).toBe(0)
+      expect([...gate.unconfirmed]).toEqual(['u-fr'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('does not consult upstream for verified or never-learned accounts', async () => {
+    const store = tempStore()
+    await store.upsert(credential())
+    await store.upsert(credential({ jwtToken: UNKNOWN_TOKEN, isRealName: undefined }))
+    const original = globalThis.fetch
+    const stub = stubVerdict('throw')
+    try {
+      const gate = await store.realNameGate()
+      expect(gate.unverified.size).toBe(0)
+      expect(gate.unconfirmed.size).toBe(0)
+      expect(stub.calls()).toBe(0)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})

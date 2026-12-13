@@ -46,10 +46,10 @@ interface Harness {
   close: () => Promise<void>
 }
 
-async function buildShim(credential: DevecoCredential, options: { onAccountIdle?: (id: string) => void } = {}): Promise<Harness> {
+async function buildShim(credential: DevecoCredential | DevecoCredential[], options: { onAccountIdle?: (id: string) => void } = {}): Promise<Harness> {
   const dir = tempDir()
   const store = new DevecoAccountStore(join(dir, 'accounts.json'))
-  await store.upsert(credential)
+  for (const entry of Array.isArray(credential) ? credential : [credential]) await store.upsert(entry)
   const ids = await store.ids()
   const pool = new DevecoAccountPool(ids)
   const catalog = new DevecoCatalog()
@@ -594,6 +594,102 @@ describe('shim context overflow', () => {
       expect(result.text).not.toContain('OverLimitRequestBody')
       expect(attempts).toBe(1)
       expect(harness.shim.stats().recentFailures?.[0]?.kind).toBe('context')
+    } finally {
+      await harness.close()
+    }
+  })
+})
+
+describe('shim real-name gate', () => {
+  function gateCredential(userId: string, accessToken: string, isRealName: boolean): DevecoCredential {
+    return credential({
+      jwtToken: makeJwt({ userId, exp: Math.floor(Date.now() / 1000) + 86_400, isRealName }),
+      isRealName,
+      accessToken,
+    })
+  }
+
+  /** 打桩复验与聊天上游；verdict 为 'throw' 时复验走网络失败。 */
+  function stubGate(verdict: boolean | 'throw'): { chatAuth: string[]; checks: () => number } {
+    const chatAuth: string[] = []
+    let checks = 0
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      if (isLoopback(url)) return realFetch(input as never)
+      if (url.includes('/jwToken/check')) {
+        checks += 1
+        if (verdict === 'throw') throw new Error('offline')
+        return new Response(JSON.stringify({
+          status: true,
+          userInfo: { realName: verdict },
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/chat/completions')) {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        chatAuth.push(headers.Authorization ?? '')
+        return new Response(SSE_BODY, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (url.includes('/exitSessionQueue')) return new Response('{}', { status: 200 })
+      throw new Error(`unexpected upstream call: ${url}`)
+    }) as typeof fetch
+    return { chatAuth, checks: () => checks }
+  }
+
+  const body = { model: 'GLM-5.1-DevEco', messages: [{ role: 'user', content: 'hi' }], stream: true }
+
+  it('skips a stored-unverified account when a verified one can serve', async () => {
+    const harness = await buildShim([
+      gateCredential('u-unverified', 'unverified-token', false),
+      gateCredential('u-verified', 'verified-token', true),
+    ])
+    const stub = stubGate(false)
+    try {
+      const result = await chat(harness, body)
+      expect(result.status).toBe(200)
+      expect(result.text).toContain('hello')
+      expect(stub.chatAuth).toEqual(['Bearer verified-token'])
+      expect(stub.checks()).toBeGreaterThanOrEqual(1)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('refuses with a real-name message instead of calling upstream when every account is unverified', async () => {
+    const harness = await buildShim(gateCredential('u-unverified', 'unverified-token', false))
+    const stub = stubGate(false)
+    try {
+      const result = await chat(harness, body)
+      expect(result.status).toBe(400)
+      expect(result.text).toContain('invalid_request_error')
+      expect(result.text).toContain('Complete HUAWEI real-name authentication')
+      expect(stub.chatAuth).toEqual([])
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('reports that the status could not be verified when rechecks only fail', async () => {
+    const harness = await buildShim(gateCredential('u-unverified', 'unverified-token', false))
+    const stub = stubGate('throw')
+    try {
+      const result = await chat(harness, body)
+      expect(result.status).toBe(400)
+      expect(result.text).toContain('Unable to verify HUAWEI real-name status')
+      expect(stub.chatAuth).toEqual([])
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('lets an account whose real-name status was never learned proceed without a recheck', async () => {
+    const harness = await buildShim(credential())
+    const stub = stubGate(false)
+    try {
+      const result = await chat(harness, body)
+      expect(result.status).toBe(200)
+      expect(result.text).toContain('hello')
+      expect(stub.chatAuth).toEqual(['Bearer stale-token'])
+      expect(stub.checks()).toBe(0)
     } finally {
       await harness.close()
     }

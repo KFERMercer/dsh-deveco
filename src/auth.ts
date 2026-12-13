@@ -265,6 +265,15 @@ export function parseRealName(value: unknown): boolean | undefined {
   return undefined
 }
 
+/** 未实名账号被实名门禁拦下时给用户的提示（与上游 access-gate 文案一致）。 */
+export const REAL_NAME_REQUIRED_MESSAGE = 'Complete HUAWEI real-name authentication and retry in 30 seconds.'
+
+/** 实名状态查不到（网络等原因）又没有任何可放行的账号时给用户的提示。 */
+export const REAL_NAME_UNVERIFIED_MESSAGE = 'Unable to verify HUAWEI real-name status. Check your network and retry in 30 seconds.'
+
+/** 实名复验结论的缓存时长：结论按账号+jwtToken 缓存，并发请求共用一次在飞复验。 */
+const REAL_NAME_CACHE_MS = 30_000
+
 /** 原子写文件（临时文件 + rename），并尽力收紧权限。 */
 function writeJsonAtomic(path: string, value: unknown): void {
   const dir = dirname(path)
@@ -635,6 +644,35 @@ export async function verifyJwtToken(jwtToken: string, signal?: AbortSignal): Pr
 }
 
 /**
+ * 查一次实名状态（`jwToken/check` 的 `refresh: 'false'`，不换令牌）。
+ *
+ * @returns `true` 已实名、`false` 未实名；网络失败、JWT 被拒或响应里没有该字段时
+ *          `undefined`（查不到——调用方按「未知」处理，不冒充已确认的结论）。
+ */
+export async function fetchRealNameVerdict(jwtToken: string, signal?: AbortSignal): Promise<boolean | undefined> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), CONTROL_TIMEOUT_MS)
+  timer.unref?.()
+  signal?.addEventListener('abort', () => controller.abort(), { once: true })
+  try {
+    const response = await fetch(DEVECO_JWT_TOKEN_URL, {
+      method: 'GET',
+      headers: { refresh: 'false', jwtToken, 'accept-language': 'zh-CN' },
+      signal: controller.signal,
+    })
+    if (response.status === 401 || response.status === 403) return undefined
+    if (!response.ok) return undefined
+    const body = await response.json() as DevecoTokenCheckResponse
+    if (body.status !== true) return undefined
+    return parseRealName(body.userInfo?.realName)
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * 多账号凭证文档。
  *
  * 文档本身只管「存了什么」；能不能用由池和 slot 决定。
@@ -645,6 +683,8 @@ export class DevecoAccountStore {
   private document: DevecoAccountDocument | undefined
   private loading: Promise<void> | undefined
   private readonly slots = new Map<string, AccountSlot>()
+  private readonly realNameCache = new Map<string, { verdict: boolean; expires: number }>()
+  private readonly realNameInflight = new Map<string, Promise<boolean | undefined>>()
 
   constructor(path: string, options: { log?: (message: string) => void } = {}) {
     this.path = path
@@ -735,6 +775,61 @@ export class DevecoAccountStore {
     })
   }
 
+  /**
+   * 推理分发前的实名门禁判定：返回本轮应跳过的账号集合。
+   *
+   * 只处理「存档明确未实名」的账号——拦之前向 `jwToken/check` 复验一次（结论缓存
+   * 30 秒、并发共用在飞请求），因为用户可能刚在华为侧完成实名、本地存档还没跟上；
+   * 复验确认已实名时顺手把结论写回收档。复验确认未实名进 `unverified`；复验本身没
+   * 查到（网络抖动、响应缺字段）进 `unconfirmed`——分发时同样跳过，但全员如此时给
+   * 用户的提示不同。存档已实名或从未学到实名状态的账号直接放行，不发请求。
+   */
+  async realNameGate(signal?: AbortSignal): Promise<{ unverified: Set<string>; unconfirmed: Set<string> }> {
+    await this.ensureLoaded()
+    const unverified = new Set<string>()
+    const unconfirmed = new Set<string>()
+    for (const id of await this.dispatchIds()) {
+      const credential = this.doc.accounts[id]
+      if (credential === undefined || credential.isRealName !== false) continue
+      const verdict = await this.verifyRealName(id, credential, signal)
+      if (verdict === false) unverified.add(id)
+      else if (verdict === undefined) unconfirmed.add(id)
+    }
+    return { unverified, unconfirmed }
+  }
+
+  /** 复验一个存档为未实名的账号；结论按账号+jwtToken 缓存，并发共用在飞请求。 */
+  private async verifyRealName(id: string, credential: DevecoCredential, signal?: AbortSignal): Promise<boolean | undefined> {
+    const key = `${id}:${createHash('sha256').update(credential.jwtToken).digest('hex').slice(0, 16)}`
+    const cached = this.realNameCache.get(key)
+    if (cached !== undefined && cached.expires > Date.now()) return cached.verdict
+    const pending = this.realNameInflight.get(key)
+    if (pending !== undefined) return pending
+    const promise = (async (): Promise<boolean | undefined> => {
+      const verdict = await fetchRealNameVerdict(credential.jwtToken, signal)
+      if (verdict !== undefined) {
+        this.realNameCache.set(key, { verdict, expires: Date.now() + REAL_NAME_CACHE_MS })
+        if (verdict === true) this.persistRealName(id)
+      }
+      return verdict
+    })()
+    this.realNameInflight.set(key, promise)
+    try {
+      return await promise
+    } finally {
+      if (this.realNameInflight.get(key) === promise) this.realNameInflight.delete(key)
+    }
+  }
+
+  /** 复验确认已实名后把结论写回收档，免去之后的拦截与复验。 */
+  private persistRealName(id: string): void {
+    const credential = this.doc.accounts[id]
+    if (credential === undefined || credential.isRealName === true) return
+    this.doc.accounts[id] = { ...credential, isRealName: true }
+    this.slots.get(id)?.replace(this.doc.accounts[id] as DevecoCredential)
+    this.flush()
+  }
+
   /** 某个账号的凭证副本。 */
   async credential(id: string): Promise<DevecoCredential | undefined> {
     await this.ensureLoaded()
@@ -774,8 +869,19 @@ export class DevecoAccountStore {
     }
     if (!doc.order.includes(key)) doc.order.push(key)
     this.slots.get(key)?.replace(doc.accounts[key] as DevecoCredential)
+    this.invalidateRealNameCache(key)
     this.flush()
     return key
+  }
+
+  /** 账号写入/删除后清掉它的实名复验缓存（新存档的实名状态以存档为准）。 */
+  private invalidateRealNameCache(id: string): void {
+    for (const key of [...this.realNameCache.keys()]) {
+      if (key.startsWith(`${id}:`)) this.realNameCache.delete(key)
+    }
+    for (const key of [...this.realNameInflight.keys()]) {
+      if (key.startsWith(`${id}:`)) this.realNameInflight.delete(key)
+    }
   }
 
   /** 删除一个账号。 */
@@ -786,6 +892,7 @@ export class DevecoAccountStore {
     delete doc.accounts[id]
     doc.order = doc.order.filter(entry => entry !== id)
     this.slots.delete(id)
+    this.invalidateRealNameCache(id)
     this.flush()
   }
 
@@ -794,6 +901,8 @@ export class DevecoAccountStore {
     await this.ensureLoaded()
     this.document = { version: 1, order: [], accounts: {} }
     this.slots.clear()
+    this.realNameCache.clear()
+    this.realNameInflight.clear()
     this.flush()
   }
 

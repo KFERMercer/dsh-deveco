@@ -223,7 +223,7 @@ export async function exitSessionQueue(
 }
 
 /** 上游错误的归类。 */
-export type UpstreamErrorKind = 'auth' | 'rate-limit' | 'overloaded' | 'quota' | 'context' | 'model' | 'server' | 'network'
+export type UpstreamErrorKind = 'auth' | 'rate-limit' | 'overloaded' | 'quota' | 'context' | 'model' | 'server' | 'network' | 'realname'
 
 /** 把一次失败的响应翻译成可操作的错误。 */
 export interface UpstreamError {
