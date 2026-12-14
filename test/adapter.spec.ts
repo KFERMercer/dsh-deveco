@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { addDefaultEffort, piModelFor, stripDefaultEffort, thinkingFields } from '../src/adapter.ts'
+import { resolveImageRequestBudget } from '@deepseek-ai/dsh-llm-pi-ai/src/image-policy.ts'
+import {
+  addDefaultEffort,
+  DEVECO_IMAGE_BUDGETS,
+  piModelFor,
+  stripDefaultEffort,
+  thinkingFields,
+} from '../src/adapter.ts'
 import { DEVECO_OUTPUT_CEILING, modelOutputCap } from '../src/config.ts'
 import type { DevecoModelInfo } from '../src/catalog.ts'
 
@@ -195,5 +202,32 @@ describe('stripDefaultEffort', () => {
     const withHigh = { provider: 'deveco', model: 'm', messages: [], reasoningEffort: 'high' } as never
     expect(stripDefaultEffort(withDefault).reasoningEffort).toBeUndefined()
     expect(stripDefaultEffort(withHigh).reasoningEffort).toBe('high')
+  })
+})
+
+/** 手工拼的 profile 走宿主真实公式：缺字段会得到 `NaN`，附件层直接拒绝。 */
+describe('DEVECO_IMAGE_BUDGETS', () => {
+  it('resolves a positive 1 MiB per-image cap with the real host formula', () => {
+    const budget = resolveImageRequestBudget({ inputLimits: undefined }, DEVECO_IMAGE_BUDGETS)
+    expect(Number.isSafeInteger(budget.maxImageBytes)).toBe(true)
+    expect(budget.maxImageBytes).toBe(1_048_576)
+  })
+
+  it('declares the per-image cap under the resolved field name', () => {
+    expect(DEVECO_IMAGE_BUDGETS.maxImageBytes).toBe(1_048_576)
+  })
+
+  it('keeps the equal share at or above the explicit cap', () => {
+    // 除数取 20 时份额只有 768 KiB，低于显式上限。
+    const allocated = Math.floor(
+      DEVECO_IMAGE_BUDGETS.maxRequestImageBytes / DEVECO_IMAGE_BUDGETS.requestImageBudgetCount / 4,
+    ) * 3
+    expect(allocated).toBeGreaterThanOrEqual(DEVECO_IMAGE_BUDGETS.maxImageBytes)
+  })
+
+  it('keeps the image count bounds positive and ordered', () => {
+    expect(DEVECO_IMAGE_BUDGETS.maxRequestImages).toBeGreaterThan(0)
+    expect(DEVECO_IMAGE_BUDGETS.imageOffloadCountQuantum).toBeGreaterThan(0)
+    expect(DEVECO_IMAGE_BUDGETS.imageOffloadCountQuantum).toBeLessThanOrEqual(DEVECO_IMAGE_BUDGETS.maxRequestImages)
   })
 })

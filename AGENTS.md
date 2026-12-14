@@ -42,7 +42,7 @@ src/shim.ts                   回环 HTTP 服务：选号、重试、透传和�
 src/adapter.ts, index.ts      pi-ai provider 和组装入口
 src/usage.ts, quota.ts, checkin.ts  用量账本、额度窗口和签到体检
 src/web-status.ts, loopback.ts      状态路由和回环检查（shim 共用）
-src/settings-compat.ts, version.ts  设置 API 兼容和构建版本号
+src/settings.ts, version.ts  设置表单注册、命名空间解析和构建版本号
 src/client/*                  浏览器侧卡片和侧边栏页
 ```
 
@@ -50,6 +50,7 @@ src/client/*                  浏览器侧卡片和侧边栏页
 
 - 纯 ESM。相对导入带 `.ts` 后缀，如 `from './config.ts'`。打包用 tsdown。
 - 客户端只能 import 类型（`import type`）。纯常量自己复制一份，不要运行时 import 宿主模块。运行时 import `web-status.ts` 会把 `node:http` 和 `pi-ai` 带进浏览器包。
+- resolved profile 由 `adapter.ts` 手工拼，不走宿主 `resolveProfiles()`。必填字段要写全（图片预算在 `DEVECO_IMAGE_BUDGETS`），类型直接标 `ResolvedPiAiProviderProfile`，不要用 `as unknown as`。缺 `requestImageBudgetCount` 会算出 `NaN`，贴图报 `INVALID_ATTACHMENT_REF`。devDeps 里宿主侧的 `@deepseek-ai/dsh-*` 用 0.3.x，与 peer 范围一致。
 - 每个 `(kind, path)` 只能注册一次。同一路径的不同方法共用一个 handler。重复注册会抛 duplicate route，后面的注册会被跳过。
 - 所有路由先过回环检查：`hostIsLoopback` 和 `originIsLoopback`。写操作还要检查 `content-type: application/json`。
 - 状态文档里只放账号名、时间戳和状态。令牌不进浏览器。

@@ -36,7 +36,7 @@ import { DevecoCheckinLedger, runCheckin as runCheckinNow, type CheckinOutcome }
 import { DevecoQuotaTracker, fetchAccountQuota, type QuotaWindows, type QuotaRefreshResult } from './quota.ts'
 import { createDevecoShim, type ShimStats } from './shim.ts'
 import { createDevecoAdapter, DEVECO_PROVIDER } from './adapter.ts'
-import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './settings-compat.ts'
+import { installSettingsForm, settingsNamespace } from './settings.ts'
 import { registerDevecoStatusRoutes, type DevecoDisplayFlags } from './web-status.ts'
 import { startLogin } from './login.ts'
 import { DEVECO_VERSION } from './version.ts'
@@ -137,8 +137,8 @@ export const CHECKIN_NOTE = 'DevEco has no points or daily-reward endpoint, so t
   + 'it fetches the model catalog for each account once a day, proves the credential still works, '
   + 'records the result and keeps a streak. A rejected credential is marked "sign in again".'
 
-function settingsCompatNamespace(ctx: Context): SettingsNamespace {
-  return resolveSettingsNamespaceCompat(ctx, ctx.get('settings'), DEVECO_SETTINGS_NS)
+function devecoSettingsNs(ctx: Context): SettingsNamespace {
+  return settingsNamespace(ctx, DEVECO_SETTINGS_NS)
 }
 
 /** 登录会话（URL → 结果）。卡片的轮询只认这个表。 */
@@ -191,7 +191,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const setDisplay = async (patch: Partial<DevecoDisplayFlags>): Promise<boolean> => {
     const settings = ctx.get('settings')
     if (settings === undefined) return false
-    await settings.update(settingsCompatNamespace(ctx), {
+    await settings.update(devecoSettingsNs(ctx), {
       ...patch.sidebar === undefined ? {} : { showSidebarPanel: patch.sidebar },
       ...patch.settingsEntry === undefined ? {} : { showSettingsEntry: patch.settingsEntry },
       ...patch.autoClaim === undefined ? {} : { autoCheckin: patch.autoClaim },
@@ -202,7 +202,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const setEnabledModels = async (ids: readonly string[]): Promise<boolean> => {
     const settings = ctx.get('settings')
     if (settings === undefined) return false
-    await settings.update(settingsCompatNamespace(ctx), { enabledModels: [...ids] })
+    await settings.update(devecoSettingsNs(ctx), { enabledModels: [...ids] })
     return true
   }
 
@@ -498,7 +498,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   }
 
   // ---- 设置卡片 ------------------------------------------------------------
-  installSettingsSectionCompat(ctx, DEVECO_SETTINGS_NS, Config, config, {
+  installSettingsForm(ctx, DEVECO_SETTINGS_NS, {
     setSource(source) {
       current = () => unwrapConfig(source())
       armAutoCheckin()
@@ -681,7 +681,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
         releaseDirectory = ctx.llm.registerConfigurableProviders([{
           provider: DEVECO_PROVIDER,
           displayName: 'DevEco',
-          settingsNs: settingsCompatNamespace(ctx),
+          settingsNs: devecoSettingsNs(ctx),
           settingsPath: [],
           declared: false,
         }])

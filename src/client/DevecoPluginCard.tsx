@@ -553,12 +553,12 @@ export function DevecoPluginCard({ t }: DevecoPluginCardInjected): ReactElement 
   const accounts = status?.accounts ?? []
   const usage = status?.usage
   /**
-   * 客户端可能比宿主先更新（客户端产物会热重载，宿主模块不会），所以 `quota` 当成可选：
-   * 旧宿主不返回它时就整块不渲染，而不是让整张卡片崩掉。
+   * 客户端产物会热重载，宿主模块不会，所以 `quota` 当成可选：
+   * 没有该字段时整块不渲染，而不是让整张卡片崩掉。
    */
   const quota = status?.quota
   /**
-   * 已查询过的账号各一行真值。`quota.upstream` 在旧宿主上不存在，所以可选链兜底；
+   * 已查询过的账号各一行真值。`quota.upstream` 可能缺失，用可选链兜底；
    * 一行都没有时回落到本地窗口行（还没点过「刷新额度」的新用户走这条）。
    */
   const quotaUpstreamRows: { id: string; name: string; detail: string }[] = []

@@ -33,10 +33,27 @@ export const DEVECO_STREAM_IDLE_TIMEOUT_MS = 90_000
 /** 订阅额度没有可算的单价，一律报 0。 */
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const
 
-const REQUEST_IMAGE_BUDGETS = {
+/**
+ * 手工拼 resolved profile 时的图片预算。
+ *
+ * 本路由不走宿主 `resolveProfiles()`，必填字段要自己填。宿主按
+ * `floor(maxRequestImageBytes / requestImageBudgetCount / 4) * 3` 算均摊份额，
+ * 再与 `maxImageBytes` 取小，作为每图上限。缺 `requestImageBudgetCount` 时份额是
+ * `NaN`，附件层报 `Image request maxImageBytes must be a positive integer.`
+ * （`INVALID_ATTACHMENT_REF`）。
+ *
+ * 14 是份额不低于 1 MiB 的最大除数：20 MiB ÷ 14 ÷ 4 × 3 = 1,123,473。
+ * 除数用宿主默认的 20，份额只有 768 KiB。每图上限会降到 1 MiB 以下。
+ *
+ * 图片张数用宿主默认值：一次请求最多 50 张，溢出时每次移出 10 张。
+ */
+export const DEVECO_IMAGE_BUDGETS = {
   maxRequestImageBytes: 20_971_520,
+  maxRequestImages: 50,
+  imageOffloadCountQuantum: 10,
+  requestImageBudgetCount: 14,
   requestImagePixelBudget: 4_194_304,
-  requestImageMaxBytes: 1_048_576,
+  maxImageBytes: 1_048_576,
 } as const
 
 /** 惰性的 pi-ai 凭证面：deveco 路由只靠 shim 的 secret 鉴权。 */
@@ -199,17 +216,17 @@ export function createDevecoAdapter(options: DevecoAdapterOptions): DevecoAdapte
 
   const provider: Provider = { ...base, getModels: () => buildModels() }
 
-  const profileFields = {
+  // 直接标 resolved 类型，宿主新增必填字段会在 typecheck 报错。
+  const profile: ResolvedPiAiProviderProfile = {
     provider: DEVECO_PROVIDER,
     displayName: 'DevEco',
     streamIdleTimeoutMs: DEVECO_STREAM_IDLE_TIMEOUT_MS,
     retryPolicy: resolveRetryPolicy(undefined, 'dsh-deveco retryPolicy'),
     configuredMaxTokens: new Map<string, number>(),
     modelErrors: new Map<string, string>(),
-    ...REQUEST_IMAGE_BUDGETS,
+    ...DEVECO_IMAGE_BUDGETS,
     piProvider: provider,
   }
-  const profile = profileFields as unknown as ResolvedPiAiProviderProfile
 
   let profiles = new Map<string, ResolvedPiAiProviderProfile>([[DEVECO_PROVIDER, profile]])
 
