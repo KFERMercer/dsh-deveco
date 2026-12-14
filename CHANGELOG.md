@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+- **修复贴图失败**：resolved profile 写入 0.3.x 必填的图片预算字段
+  `requestImageBudgetCount`（14）、`maxRequestImages` 和 `imageOffloadCountQuantum`，
+  每图上限用 `maxImageBytes`。缺 `requestImageBudgetCount` 时，每图预算算出 `NaN`，
+  贴图报 `Image request maxImageBytes must be a positive integer.`
+  （`INVALID_ATTACHMENT_REF`）。
+- **开发依赖 0.3.x**：宿主侧 `@deepseek-ai/dsh-*` devDeps 用 `0.3.0-rc.1`，
+  `@earendil-works/pi-ai` 用 `^1.9.0`，与运行中的宿主一致。
+
 ## 0.1.5
 
 - **DSH 0.3.x 兼容**：`@deepseek-ai/dsh-*` peer 依赖范围改为 `>=0.3.0-rc.1 <0.4.0-0`，
