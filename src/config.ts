@@ -10,7 +10,6 @@
  */
 
 import { createHash } from 'node:crypto'
-import { DEVECO_VERSION } from './version.ts'
 
 /** 上游站点根。仅中国站可用（登录回调的 `siteId` 必须是 `1`）。 */
 export const DEVECO_BASE_URL = 'https://cn.devecostudio.huawei.com'
@@ -115,11 +114,30 @@ export const AUTH_WAIT_FOR_REFRESH_MS = 10_000
 export const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
-/** 聊天请求里的客户端标识：`deveco-code@<version>`。 */
-export const DEVECO_CLIENT_TAG = `deveco-code@${DEVECO_VERSION}`
+/** 上游官方 CLI 的发布版本（npm 上 `@deveco/deveco-code` 的 latest）。 */
+export const DEFAULT_UPSTREAM_VERSION = '0.3.1'
 
-/** 聊天与释放排队槽位用的 UA，对齐官方 CLI 的 `deveco/<version>`（TLS 抓包实测，见 PROTOCOL 第 3 节）。 */
-export const DEVECO_USER_AGENT = `deveco/${DEVECO_VERSION}`
+/**
+ * 从环境变量解析上游客户端版本；未设置或空串时用默认发布版。
+ *
+ * 插件自己的版本（`DEVECO_VERSION`）不是上游客户端版本，发出去等于告诉服务端
+ * 「这个客户端不存在」。官方 CLI 的 `User-Agent`、`x-deveco-client` 和目录的
+ * `pluginVersion` 都用发布版号，所以默认取 npm 上 `@deveco/deveco-code` 的 latest；
+ * `DEVECO_UPSTREAM_VERSION` 可覆盖成部署方实际安装的版本。
+ */
+export function resolveUpstreamVersion(raw: string | undefined): string {
+  const value = raw?.trim()
+  return value === undefined || value === '' ? DEFAULT_UPSTREAM_VERSION : value
+}
+
+/** 当前生效的上游客户端版本（部署时设定，进程启动时解析一次）。 */
+export const DEVECO_UPSTREAM_VERSION: string = resolveUpstreamVersion(process.env.DEVECO_UPSTREAM_VERSION)
+
+/** 聊天请求里的客户端标识：官方 CLI 的 `deveco-code@<上游版本>`。 */
+export const DEVECO_CLIENT_TAG = `deveco-code@${DEVECO_UPSTREAM_VERSION}`
+
+/** 聊天与释放排队槽位用的官方 CLI UA：`deveco/<上游版本>`（见 PROTOCOL 第 3 节）。 */
+export const DEVECO_USER_AGENT = `deveco/${DEVECO_UPSTREAM_VERSION}`
 
 export type ClientLanguage = 'cn' | 'en'
 
@@ -164,13 +182,13 @@ export function encodeAgentName(value: string): string {
 }
 
 /**
- * 目录请求的 `pluginVersion`（`CLI.<version>`）：官方客户端用的形式。
+ * 目录请求的 `pluginVersion`（`CLI.<上游版本>`）：官方客户端用的形式。
  *
  * 上游按这个参数的**格式**分叉下发目录：`CLI.*` 给一份目录，`deveco-code@*` 给另一份，
  * 两份的模型集合不重合，哪份都不完整——目录发现要把两路都拉回来取并集。
  * 格式之外的版本号本身不影响下发内容。
  */
-export const DEVECO_CATALOG_PLUGIN_VERSION = `CLI.${DEVECO_VERSION}`
+export const DEVECO_CATALOG_PLUGIN_VERSION = `CLI.${DEVECO_UPSTREAM_VERSION}`
 
 /** 目录发现要拉的两路 `pluginVersion` 取值。 */
 export const DEVECO_CATALOG_VARIANTS: readonly string[] = [

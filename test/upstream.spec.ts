@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { defaultProjectId, devecoLanguage, encodeAgentName } from '../src/config.ts'
+import {
+  DEVECO_UPSTREAM_VERSION,
+  defaultProjectId,
+  devecoLanguage,
+  encodeAgentName,
+} from '../src/config.ts'
 import {
   buildChatHeaders,
   chatUrl,
@@ -129,8 +134,8 @@ describe('buildChatHeaders', () => {
       expect(headers['Chat-Id']).toBe('c')
       expect(headers['x-deveco-session']).toBe('s')
       expect(headers['x-deveco-task']).toBe('t')
-      expect(headers['x-deveco-client']).toMatch(/^deveco-code@/)
-      expect(headers['User-Agent']).toMatch(/^deveco\//)
+      expect(headers['x-deveco-client']).toBe(`deveco-code@${DEVECO_UPSTREAM_VERSION}`)
+      expect(headers['User-Agent']).toBe(`deveco/${DEVECO_UPSTREAM_VERSION}`)
       expect(headers['accept-language']).toBeUndefined()
       expect(headers['x-deveco-project']).toMatch(/^[0-9a-f]{40}$/)
       expect(headers['x-deveco-agent']).toBe('build')

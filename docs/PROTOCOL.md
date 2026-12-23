@@ -65,11 +65,11 @@
 | `Session-Id` | `ses_` 前缀共 28 个字符，由会话键哈希派生；客户端已给 `ses_` 形态时原样透传 |
 | `x-deveco-session` | 和 `Session-Id` 相同 |
 | `x-deveco-task` | 每轮新生成 `msg_` 前缀 id，必须和同轮的 `exitSessionQueue` 调用一致；客户端给了就透传 |
-| `x-deveco-client` | `deveco-code@<plugin version>` |
+| `x-deveco-client` | `deveco-code@<上游版本>` |
 | `x-deveco-project` | 40 位十六进制。入站头优先；其次环境变量 `DEVECO_PROJECT_ID`；都没有时取工作目录的 SHA1 |
 | `x-deveco-agent` | 请求类型。缺省 `build`；客户端值只做一次百分号编码（先解码再编码，不双重编码） |
 | `x-deveco-parent-session` | 透传，可选 |
-| `User-Agent` | `deveco/<version>`，和官方 CLI 一致；`accept-language` 不发 |
+| `User-Agent` | `deveco/<上游版本>`，和官方 CLI 一致；`accept-language` 不发 |
 | `X-DevEco-Improvement-Enabled` | 仅当用户同意加入改进计划时发 `"true"` |
 
 会话键取第一个用户消息的哈希，不取 `messages[0]`。
@@ -91,6 +91,11 @@
 服务端按 `(Session-Id, Chat-Id)` 保存排队状态。每轮结束都要调 `exitSessionQueue`。
 成功、报错、中止都要调。释放调用有 3 秒硬上限，它卡住时不能拖住本地队列。
 这个调用同样带官方形态的 `User-Agent`，session 与 task 头必须和本轮推理一致。
+
+`x-deveco-client` 和 `User-Agent` 里的版本号是**上游官方 CLI 的发布版号**，
+不是插件自己的版本。官方 CLI 在构建时注入 `DEVECO_VERSION`（发布脚本取
+npm 上 `@deveco/deveco-code` 的 latest），发出去的就是那个号。
+插件用 `DEVECO_UPSTREAM_VERSION` 对齐它，默认值是当前 latest。
 
 ## 4. 请求体规则
 
@@ -171,6 +176,7 @@
 
 同一个账号能拿到两份目录。差别只在请求参数 `pluginVersion` 的格式。
 `CLI.<version>` 给一份，`deveco-code@<version>` 给另一份。版本号写什么不影响结果。
+插件两路都发上游版本号（`DEVECO_UPSTREAM_VERSION`），和聊天请求头保持一致。
 下面两份都是 2026-12-13 用同一账号实测的，只留目录解析用到的字段。
 
 `pluginVersion=CLI.<version>` 返回 `body.version` 为 19 的目录。
