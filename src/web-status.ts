@@ -4,8 +4,8 @@
  * 浏览器侧只通过这里读状态、加/删账号、切换模型勾选、签到、切显示开关。
  * 三个硬约束：
  *
- * 1. **只服务 loopback**：`Host` 与 `Origin` 都必须是回环（防 DNS rebinding）。本机
- *    任何一个网页都能访问 127.0.0.1，所以绑定地址本身不是信任边界。
+ * 1. **只服务宿主已认证的请求或回环请求**：DSH WebServer 默认要求认证，处理器拿到的
+ *    `peer` 存在即已登录；匿名请求仍要求 `Host` 与 `Origin` 都是回环（防 DNS rebinding）。
  * 2. **任何令牌都不出浏览器**：状态文档里只有账号名、到期时间、勾选状态。
  * 3. **写操作要 `content-type: application/json`**：挡住了表单式的跨站提交。
  *
@@ -14,7 +14,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { DevecoAccountStore, DevecoAccountSummary } from './auth.ts'
 import type { AccountRuntime } from './account-pool.ts'
 import type { DevecoModelInfo } from './catalog.ts'
@@ -205,9 +205,9 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload)
 }
 
-/** 只信任来回路环的请求。 */
-function loopbackRequest(req: IncomingMessage): boolean {
-  return hostIsLoopback(req.headers.host) && originIsLoopback(req.headers.origin)
+/** 宿主认证通过的请求直接信任；匿名请求仍只信任回环来路。 */
+function trustedRequest(req: IncomingMessage, peer: RoutePeer): boolean {
+  return peer !== undefined || (hostIsLoopback(req.headers.host) && originIsLoopback(req.headers.origin))
 }
 
 /** 写操作必须是 JSON。 */
@@ -336,11 +336,12 @@ export function selectionOf(deps: DevecoRouteOptions): DevecoModelSelection {
 // handlers
 // ---------------------------------------------------------------------------
 
-type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+type RoutePeer = Parameters<WebRoute['handler']>[2]
+type Handler = (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer) => Promise<void>
 
 function statusHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -353,8 +354,8 @@ function statusHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function modelsHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -367,8 +368,8 @@ function modelsHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function selectionHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -403,8 +404,8 @@ function selectionHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function loginStartHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -425,8 +426,8 @@ function loginStartHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function loginPollHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -446,8 +447,8 @@ function loginPollHandler(deps: DevecoRouteOptions): Handler {
 function tokenHandler(deps: DevecoRouteOptions): Handler {
   // POST 与 DELETE 共用一个席位：宿主 WebServer 对同一个 (kind, path) 只留一个注册位，
   // 重复注册会抛 duplicate exact route，并把同一次 effect 里后面的注册全跳过。
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -484,8 +485,8 @@ function tokenHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function accountsHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -539,8 +540,8 @@ function accountsHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function checkinHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -569,8 +570,8 @@ function checkinHandler(deps: DevecoRouteOptions): Handler {
   }
 }
 
-function quotaHandler(deps: DevecoRouteOptions): Handler {  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+function quotaHandler(deps: DevecoRouteOptions): Handler {  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -596,8 +597,8 @@ function quotaHandler(deps: DevecoRouteOptions): Handler {  return async (req, r
 }
 
 function refreshModelsHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -615,8 +616,8 @@ function refreshModelsHandler(deps: DevecoRouteOptions): Handler {
 }
 
 function displayHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }
@@ -679,8 +680,8 @@ async function describeLlmDiagnostics(deps: DevecoRouteOptions): Promise<string>
 }
 
 function doctorHandler(deps: DevecoRouteOptions): Handler {
-  return async (req, res) => {
-    if (!loopbackRequest(req)) {
+  return async (req, res, peer) => {
+    if (!trustedRequest(req, peer)) {
       json(res, 403, { error: 'request-not-trusted' })
       return
     }

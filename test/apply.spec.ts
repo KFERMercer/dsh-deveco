@@ -14,7 +14,7 @@ import { apply, DEVECO_PROVIDER, DEVECO_SETTINGS_NS, inject, name } from '../src
 interface RegisteredRoute {
   kind: string
   path: string
-  handler: (req: FakeRequest, res: FakeResponse) => Promise<void>
+  handler: (req: FakeRequest, res: FakeResponse, peer?: unknown) => Promise<void>
 }
 
 interface FakeRequest {
@@ -225,6 +225,21 @@ describe('apply()', () => {
       const res = fakeRes()
       await route?.handler(fakeReq({ headers: { host: 'evil.example.com' } }), res)
       expect(res.status).toBe(403)
+    } finally {
+      dispose()
+    }
+  })
+
+  it('accepts a non-loopback Host while the host has authenticated a peer', async () => {
+    tempHome()
+    const { ctx, routes, dispose } = fakeContext()
+    apply(ctx as never, {})
+    try {
+      await waitFor(() => routes.some(route => route.path === '/api/deveco/status'))
+      const route = routes.find(entry => entry.path === '/api/deveco/status')
+      const res = fakeRes()
+      await route?.handler(fakeReq({ headers: { host: 'example.com:3080' } }), res, { principal: {} })
+      expect(res.status).toBe(200)
     } finally {
       dispose()
     }

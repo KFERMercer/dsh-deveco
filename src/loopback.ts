@@ -1,7 +1,9 @@
 /**
- * Shared loopback gates for the plugin's local HTTP surfaces: the loopback
- * shim and the same-origin web-status route. Both are only ever meant to be
- * addressed through the machine's loopback interface.
+ * Shared loopback gates for the plugin's local HTTP surfaces. The loopback
+ * shim is only ever meant to be addressed through the machine's loopback
+ * interface; the same-origin web-status routes also accept requests the host
+ * already authenticated, and apply these gates to every remaining anonymous
+ * request.
  *
  * The 127.0.0.1 bind alone is not a trust boundary (any local process or a
  * DNS-rebinding page can reach 127.0.0.1), so both surfaces also check the

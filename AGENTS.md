@@ -52,7 +52,7 @@ src/client/*                  浏览器侧卡片和侧边栏页
 - 客户端只能 import 类型（`import type`）。纯常量自己复制一份，不要运行时 import 宿主模块。运行时 import `web-status.ts` 会把 `node:http` 和 `pi-ai` 带进浏览器包。
 - resolved profile 由 `adapter.ts` 手工拼，不走宿主 `resolveProfiles()`。必填字段要写全（图片预算在 `DEVECO_IMAGE_BUDGETS`），类型直接标 `ResolvedPiAiProviderProfile`，不要用 `as unknown as`。缺 `requestImageBudgetCount` 会算出 `NaN`，贴图报 `INVALID_ATTACHMENT_REF`。devDeps 里宿主侧的 `@deepseek-ai/dsh-*` 用 `0.4.0-alpha.1`，与 `engines.dsh` 的下界 `0.3.0-rc.1` 保持一致的可运行范围（peer 范围 `>=0.3.0-rc.1 <0.6.0`）。
 - 每个 `(kind, path)` 只能注册一次。同一路径的不同方法共用一个 handler。重复注册会抛 duplicate route，后面的注册会被跳过。
-- 所有路由先过回环检查：`hostIsLoopback` 和 `originIsLoopback`。写操作还要检查 `content-type: application/json`。
+- 状态路由接受宿主已认证的 `peer`；匿名请求仍要过回环检查：`hostIsLoopback` 和 `originIsLoopback`。shim 全部走回环检查。写操作还要检查 `content-type: application/json`。
 - 状态文档里只放账号名、时间戳和状态。令牌不进浏览器。
 - 新增 CSS 类名后，先跑 `pnpm build` 生成 `.module.css.d.ts`，再跑 typecheck。
 - `maxTokens` 是单次输出上限，不是上下文窗口。请求没带 `max_tokens` 时，pi-ai 直接拿它当上限。推理和正文共用这个额度，给小了会在推理中途截断。上限按模型声明取（`modelOutputCap`：目录声明优先，没声明才用 `DEVECO_OUTPUT_CEILING` 32K），不要给所有模型套同一个上限；`DEVECO_MAX_OUTPUT_TOKENS` 显式设置时只能调低。
