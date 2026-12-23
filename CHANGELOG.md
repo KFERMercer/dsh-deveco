@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - **DSH 兼容范围放宽到 0.3.0 ~ 0.5.0**：新增 `engines.dsh`（`>=0.3.0-rc.1 <0.6.0`）
   作为兼容性判据，`@deepseek-ai/dsh-*` peer 范围同步放宽，覆盖 0.4.x 与 0.5.x。
