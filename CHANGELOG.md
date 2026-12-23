@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **DSH 兼容范围放宽到 0.3.0 ~ 0.5.0**：新增 `engines.dsh`（`>=0.3.0-rc.1 <0.6.0`）
+  作为兼容性判据，`@deepseek-ai/dsh-*` peer 范围同步放宽，覆盖 0.4.x 与 0.5.x。
+  原先的上界 `<0.4.0-0` 会拒绝 0.4.0-alpha.1，插件在 0.4 上被判为不兼容。
+- **开发依赖对齐 DSH 0.4.0-alpha.1**：宿主侧 `@deepseek-ai/dsh-*` devDeps 升到
+  `0.4.0-alpha.1`；`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 对齐到宿主实际
+  版本（`~4.2.2-alpha.3` / `~3.20.2-alpha.3`）；`@earendil-works/pi-ai` 升到 `^1.11.0`。
+- **客户端注入换包**：`@deepseek-ai/dsh-client-ui-settings-plugins` 在 0.4 已不存在，
+  `settings.section` 槽位改由 `@deepseek-ai/dsh-client-ui-settings` 提供，inject、
+  类型引用与打包外部化列表一并替换。
+
 ## 0.1.6
 
 - **修复贴图失败**：resolved profile 写入 0.3.x 必填的图片预算字段
